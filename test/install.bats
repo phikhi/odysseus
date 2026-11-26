@@ -288,7 +288,6 @@ claude_tracker_paragraph() {
   for hidden in \
     ".scratch/demo/run.log" \
     ".scratch/demo/.run.lock/pid" \
-    ".scratch/demo/.session.4242.jsonl" \
     ".scratch/demo/successor.log" \
     ".scratch/demo/.forge-claims" \
     ".scratch/demo/.forge.guard/pid" \

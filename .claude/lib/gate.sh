@@ -1651,6 +1651,28 @@ gate_witness_intact() {
   return 0
 }
 
+# Whether TEXT is the content the seal took for the witness at PATH — the same
+# question as the one above, asked of bytes the caller has already read rather than
+# of the file ([111]). For a reader that hands what it read on: asking the file and
+# then reading it is two readings, and anything can rewrite the file between them
+# and put it back after. Silent with no seal, and for a path the seal does not
+# carry, as the check above is.
+#
+# The digest is `gate__digest`'s, `cksum` over the same bytes, so TEXT has to be
+# them all — trailing newlines included, which a bare `$( )` would have eaten.
+gate_witness_vouches() {
+  local want="$1" text="$2" seal="${RALPH_WITNESS_SEAL:-}" line path digest
+  [ -n "$seal" ] || return 0
+  proc_lines "$seal"
+  for line in ${PROC_LINES[@]+"${PROC_LINES[@]}"}; do
+    proc_split $'\t' "$line" path digest
+    [ "$path" = "$want" ] || continue
+    [ "$(printf '%s' "$text" | cksum | awk '{ print $1 "." $2 }')" = "$digest" ]
+    return
+  done
+  return 0
+}
+
 # The same measurement as the sentences a morning reader gets, one per witness.
 # Non-zero when nothing moved.
 #

@@ -260,8 +260,31 @@ playthrough_witness() {
 
 # ── running the project's own commands ───────────────────────────────────────
 
-# One command, bounded, in the project's own working tree. The transcript lands in
-# `$out`; the exit code comes back as the status.
+# One command, bounded, in the project's own working tree. The transcript comes back
+# in PLAYTHROUGH_TRANSCRIPT, already bounded; the exit code comes back as the status.
+#
+# **The transcript has no name** ([111]). It was `$dir/run.out` and `$dir/visual.out`
+# until then, written by the command and read twice: into the judge's prompt, and
+# into the document after the judge's session — a document that says of these
+# lines *"this loop ran them, no model did"*. A process a delivery session left
+# behind appended its own lines to both files and they reached the judge and the
+# document, with no model anywhere in that chain (measured at the triage of [111],
+# `sondes/triage-111/q1`). So the command writes on a channel made at PLACE, served
+# by the shared opener ([103]), whose write end this shell lets go of the moment
+# the fork is done; and the read end is read **once**, after the collection and
+# the sweep, in a single bounded pass — the same text is then what the prompt
+# carries and what the document keeps. Never re-read: [94] measured why a seal on
+# a transcript cannot hold (`proc_sweep` sends a TERM and does not follow it, so a
+# member that ignores it writes on), and what one reading after the sweep buys is
+# that whatever comes later reaches nobody.
+#
+# Who still writes it: the command, and everything it started that is still alive
+# — which is the project's code, the one thing this transcript is meant to be the
+# testimony of.
+#
+# A channel that cannot be served runs nothing, and says why in
+# PLAYTHROUGH_TRANSCRIPT_REFUSAL: a command run with nowhere safe to write would be
+# evidence this gate could not vouch for, and the caller refuses to judge on it.
 #
 # **Bounded, because `RUN_CMD` is documented as the command that starts the
 # feature end to end** — which for most projects is a server that never returns.
@@ -304,12 +327,21 @@ playthrough_witness() {
 # member that ignored the TERM is a fact worth printing, and a member that left
 # the ppid tree but stayed in the group is one the walk cannot reach and this can.
 playthrough__bounded() {
-  local out="$1" limit="$2" cmd="$3" subject="$4"
-  local pid parent watch='' rc=0
+  local place="$1" limit="$2" cmd="$3" subject="$4"
+  local pid parent watch='' rc=0 file=''
   local PROC_GROUP_PID=''
+  PLAYTHROUGH_TRANSCRIPT=''
+  PLAYTHROUGH_TRANSCRIPT_REFUSAL=''
 
-  proc_group_fork "$(ralph_project_root)" "$cmd" >"$out" 2>&1
+  file="$(mktemp "$place.XXXXXX" 2>/dev/null)" || file=''
+  if ! proc_channel_open "$PLAYTHROUGH_TRANSCRIPT_FD" "$PLAYTHROUGH_TRANSCRIPT_BACK" "$file"; then
+    PLAYTHROUGH_TRANSCRIPT_REFUSAL="$PROC_CHANNEL_REFUSAL"
+    return 1
+  fi
+
+  proc_group_fork "$(ralph_project_root)" "$cmd" >&"$PLAYTHROUGH_TRANSCRIPT_FD" 2>&1
   pid="$PROC_GROUP_PID"
+  eval "exec $PLAYTHROUGH_TRANSCRIPT_FD>&-"
   parent="$(proc_parent_of "$pid")"
 
   case "$limit" in
@@ -330,21 +362,41 @@ playthrough__bounded() {
     proc_collect "$watch" || true
   fi
   proc_sweep "$pid" "$subject"
+  # The one reading, bounded while it reads: a server's log is not kept in memory
+  # past the lines that travel, and the total is counted on the way.
+  PLAYTHROUGH_TRANSCRIPT="$(playthrough__bound <&"$PLAYTHROUGH_TRANSCRIPT_BACK")" ||
+    PLAYTHROUGH_TRANSCRIPT=''
+  eval "exec $PLAYTHROUGH_TRANSCRIPT_BACK<&-"
   return "$rc"
 }
 
+# The two numbers a transcript is opened on, literal digits for the reason every
+# channel of this pack has them ([94]). The ones a session's prompt is opened on
+# ([111]), and that is not a collision: this runs in the pilot, before the judge's
+# session is asked for, and each of the two transcripts is opened, written, read
+# and closed before the next channel is. The census is above `LOOP_SLOT_FD`.
+PLAYTHROUGH_TRANSCRIPT_FD=7
+PLAYTHROUGH_TRANSCRIPT_BACK=6
+
+# What the last `playthrough__bounded` read, bounded, and why it ran nothing when
+# it ran nothing. Read by the caller once and handed on as text.
+PLAYTHROUGH_TRANSCRIPT=''
+PLAYTHROUGH_TRANSCRIPT_REFUSAL=''
+
 # A transcript, bounded and saying so. A cap nobody is told about reads exactly
-# like the whole of a command's output ([06] on the lens diff).
+# like the whole of a command's output ([06] on the lens diff). One pass over
+# stdin: the first lines as they come, the count of all of them at the end.
+playthrough__bound() {
+  awk -v max="$PLAYTHROUGH_TRANSCRIPT_LINES" '
+    NR <= max { print }
+    END { if (NR > max) printf "... [%s of %s lines kept]\n", max, NR }
+  '
+}
+
+# A transcript as the prompt and the document print it: the text, or nothing.
 playthrough__transcript() {
-  local file="$1" total
-  [ -f "$file" ] || return 0
-  total="$(awk 'END { print NR + 0 }' "$file" 2>/dev/null)" || total=0
-  if [ "$total" -gt "$PLAYTHROUGH_TRANSCRIPT_LINES" ]; then
-    head -n "$PLAYTHROUGH_TRANSCRIPT_LINES" "$file"
-    printf '... [%s of %s lines kept]\n' "$PLAYTHROUGH_TRANSCRIPT_LINES" "$total"
-    return 0
-  fi
-  cat "$file"
+  [ -n "${1:-}" ] || return 0
+  printf '%s\n' "$1"
 }
 
 # ── the prompt ───────────────────────────────────────────────────────────────
@@ -355,6 +407,8 @@ playthrough__transcript() {
 # prompt, a `command not found` at a human who is not watching, and nothing red
 # anywhere. `layering_heredoc_prose` refuses the other form.
 
+# The spec and the two transcripts arrive as text ([111]): what this prints is what
+# the caller read once, and the document keeps the same bytes.
 playthrough__prompt() {
   local spec="$1" tree="$2" runrc="$3" visrc="$4" runout="$5" visout="$6"
 
@@ -383,7 +437,7 @@ to answer is part of what you are judging.
 
 --- spec begins ---
 PROMPT
-  cat "$spec"
+  printf '%s' "$spec"
   cat <<'PROMPT'
 --- spec ends ---
 
@@ -704,6 +758,10 @@ playthrough__surface_ok() {
 # Headings in English like the audit receipt's, prose from the model in
 # `LANG_ARTIFACT`: the shape of the document belongs to the pack, its content to
 # whoever wrote it.
+#
+# The transcripts are text, the very text the judge's prompt carried ([111]): the
+# document used to re-read them from their files once the session was over, and
+# what a process had appended in between was printed under "this loop ran them".
 playthrough__write() {
   local verdict="$1" outcome="$2" tree="$3" findings="$4"
   local runrc="$5" visrc="$6" runout="$7" visout="$8"
@@ -875,8 +933,9 @@ playthrough__asked() {
 # zero whatever the substitution answered, which is [59] undone in one keyword.
 # `test/layering.bats` refuses the other form.
 playthrough_close() {
-  local dir tree spec stream findings verdict hole class title surface
+  local dir tree spec stream findings verdict hole class title surface prompt
   local runrc=0 visrc=0 injected max id asked openrc rc=2 outcome=''
+  local flow='' runout='' visout=''
 
   # The tree is witnessed through the ignore rules **as they stand**, and the pin
   # of the iteration that is over is deliberately dropped for the length of this
@@ -906,8 +965,6 @@ playthrough_close() {
   # turned a `fail` into `**Verdict:** pass`, closed the feature, and opened no
   # ticket for the hole the session itself had named.
   stream="$dir/session.jsonl"
-  : >"$dir/run.out"
-  : >"$dir/visual.out"
 
   # The flow this gate replays is the one witnessed before the first session, and
   # never the file on disk. Fail-closed, loudly, when nothing witnessed it: an
@@ -921,7 +978,7 @@ playthrough_close() {
   if [ -z "$spec" ] || [ ! -f "$spec" ]; then
     outcome='nothing was judged: no copy of this feature'"'"'s user flow was taken before the first session, and the file on disk is one a session can write — refusing to replay a flow this run cannot vouch for'
     playthrough__log "$outcome"
-    playthrough__write refused "$outcome" "$tree" '' - - "$dir/run.out" "$dir/visual.out" ||
+    playthrough__write refused "$outcome" "$tree" '' - - '' '' ||
       playthrough__log 'and the document could not be written either'
     rm -rf "$dir"
     return 2
@@ -939,10 +996,26 @@ playthrough_close() {
   # Refused and not repaired: there is nothing to repair it from. The file on disk
   # is the one this copy exists to distrust, so re-reading it would be the fallback
   # this whole family of witnesses refuses ([41]).
-  if ! gate_witness_intact "$spec"; then
+  #
+  # **Read once, and the reading is what is checked** ([111]). The check used to
+  # ask the file, and the prompt read the file again after `RUN_CMD` and
+  # `VISUAL_CMD` had run — up to two `GATE_TIMEOUT`s later, and a `RUN_CMD` is a
+  # server that goes to the end of its own. A copy rewritten in between reached the
+  # judge, and nothing said so (measured at the triage of [111]). So the bytes are
+  # taken here, the seal is asked about *those* bytes, and they are what the judge
+  # is handed: a rewrite after this line changes a file nobody reads any more. A
+  # check that read the file a second time would prove nothing — something can put
+  # the original back between the two readings.
+  #
+  # Taken with its trailing newlines, which `$( )` would eat: the digest is of the
+  # file's bytes, and a reading short of one byte would be a reading the seal
+  # refuses on a spec nobody touched.
+  flow="$(cat "$spec" 2>/dev/null && printf x)" || flow=''
+  flow="${flow%x}"
+  if ! gate_witness_vouches "$spec" "$flow"; then
     outcome='nothing was judged: the copy of this feature'"'"'s user flow taken before the first session is not the one that was taken — a session of this run rewrote it, and the flow this gate would replay is the flow it was handed rather than the one this feature promised'
     playthrough__log "$outcome"
-    playthrough__write refused "$outcome" "$tree" '' - - "$dir/run.out" "$dir/visual.out" ||
+    playthrough__write refused "$outcome" "$tree" '' - - '' '' ||
       playthrough__log 'and the document could not be written either'
     rm -rf "$dir"
     return 2
@@ -951,16 +1024,16 @@ playthrough_close() {
   if [ -z "$tree" ]; then
     outcome='nothing was judged: this run could not read the tree it would have concluded on'
     playthrough__log "$outcome"
-    playthrough__write refused "$outcome" '' '' - - "$dir/run.out" "$dir/visual.out" ||
+    playthrough__write refused "$outcome" '' '' - - '' '' ||
       playthrough__log 'and the document could not be written either'
     rm -rf "$dir"
     return 2
   fi
 
-  if ! playthrough__configured "$spec"; then
+  if ! playthrough__configured "$flow"; then
     outcome="$PLAYTHROUGH_UNCONFIGURED"
     playthrough__log "$outcome"
-    playthrough__write refused "$outcome" "$tree" '' - - "$dir/run.out" "$dir/visual.out" ||
+    playthrough__write refused "$outcome" "$tree" '' - - '' '' ||
       playthrough__log 'and the document could not be written either'
     asked="$(playthrough__asked "this feature has no terminal value gate" "$outcome")"
     [ -z "$asked" ] || playthrough__log "asked a human, $asked"
@@ -971,11 +1044,27 @@ playthrough_close() {
   playthrough__log "playing the feature through on its own assets: $RUN_CMD"
   playthrough__bounded "$dir/run.out" "${GATE_TIMEOUT:-0}" "$RUN_CMD" \
     "the project's run command" || runrc=$?
+  runout="$PLAYTHROUGH_TRANSCRIPT"
+  # A transcript this gate could not open on a channel nobody else holds is
+  # evidence it cannot vouch for, and the command is not run on it. Refused like
+  # the session's own channels below — nothing judged, and why — and the document
+  # says `-` for a command that never ran rather than the status of a refusal.
+  if [ -n "$PLAYTHROUGH_TRANSCRIPT_REFUSAL" ]; then
+    playthrough__transcript_refused RUN_CMD "$tree" - -
+    rm -rf "$dir"
+    return 2
+  fi
   playthrough__bounded "$dir/visual.out" "${GATE_TIMEOUT:-0}" "$VISUAL_CMD" \
     "the project's visual check" || visrc=$?
+  visout="$PLAYTHROUGH_TRANSCRIPT"
+  if [ -n "$PLAYTHROUGH_TRANSCRIPT_REFUSAL" ]; then
+    playthrough__transcript_refused VISUAL_CMD "$tree" "$runrc" - "$runout"
+    rm -rf "$dir"
+    return 2
+  fi
 
-  playthrough__prompt "$spec" "$tree" "$runrc" "$visrc" \
-    "$dir/run.out" "$dir/visual.out" >"$dir/prompt" || {
+  prompt="$(playthrough__prompt "$flow" "$tree" "$runrc" "$visrc" \
+    "$runout" "$visout")" || {
     playthrough__log 'the value gate could not build its own prompt — the feature does not close'
     rm -rf "$dir"
     return 2
@@ -985,13 +1074,13 @@ playthrough_close() {
   # purpose, like the lens fan and the retro: the posture is several flags, and
   # one string is what keeps them in one place a test can read.
   # shellcheck disable=SC2046
-  session_spawn "$dir/prompt" "$stream" $(lenses_posture) || true
+  session_spawn "$prompt" "$stream" $(lenses_posture) || true
 
   if [ -n "${RALPH_SESSION_REFUSAL:-}" ]; then
-    outcome="nothing was judged: the value gate's session was never spawned — the stream it would have written could not be opened on a channel no other process holds: $RALPH_SESSION_REFUSAL"
+    outcome="nothing was judged: the value gate's session was never spawned — $(session_refused_channel) could not be opened on a channel no other process holds: $RALPH_SESSION_REFUSAL"
     playthrough__log "$outcome"
     playthrough__write refused "$outcome" "$tree" '' "$runrc" "$visrc" \
-      "$dir/run.out" "$dir/visual.out" ||
+      "$runout" "$visout" ||
       playthrough__log 'and the document could not be written either'
     rm -rf "$dir"
     return 2
@@ -1018,7 +1107,7 @@ playthrough_close() {
     outcome='nothing was judged: the API refused the value gate its session, so no ticket was opened on anything'
     playthrough__log "$outcome"
     playthrough__write refused "$outcome" "$tree" "$findings" "$runrc" "$visrc" \
-      "$dir/run.out" "$dir/visual.out" || true
+      "$runout" "$visout" || true
     rm -rf "$dir"
     return 2
   fi
@@ -1087,7 +1176,7 @@ playthrough_close() {
   # tomorrow is a green this loop is not entitled to. Written last, so it carries
   # the decision as well as the evidence.
   if ! playthrough__write "$verdict" "$outcome" "$tree" "$findings" "$runrc" "$visrc" \
-    "$dir/run.out" "$dir/visual.out"; then
+    "$runout" "$visout"; then
     playthrough__log "the playthrough could not be written to $(playthrough_path) — the feature does not close on a proof that exists nowhere"
     rm -rf "$dir"
     return 2
@@ -1096,6 +1185,17 @@ playthrough_close() {
 
   rm -rf "$dir"
   return "$rc"
+}
+
+# The refusal of a transcript's channel, said and written down: the log line and
+# the document carry the same sentence, and what did run keeps its transcript.
+playthrough__transcript_refused() {
+  local which="$1" tree="$2" runrc="$3" visrc="$4" runout="${5:-}" outcome
+  outcome="nothing was judged: the transcript of $which could not be opened on a channel no other process holds, so the command was not run — $PLAYTHROUGH_TRANSCRIPT_REFUSAL"
+  playthrough__log "$outcome"
+  playthrough__write refused "$outcome" "$tree" '' "$runrc" "$visrc" "$runout" '' ||
+    playthrough__log 'and the document could not be written either'
+  return 0
 }
 
 # Why this one went to a human, in the words of whichever reason applies. Ordered
@@ -1133,12 +1233,12 @@ playthrough__why_human() {
 # so that the document, the log line and the ticket all carry the same one.
 PLAYTHROUGH_UNCONFIGURED=''
 playthrough__configured() {
-  local spec="$1" missing=''
+  local flow="$1" missing=''
   PLAYTHROUGH_UNCONFIGURED=''
   [ -n "${RUN_CMD:-}" ] || missing="$missing RUN_CMD"
   [ -n "${VISUAL_CMD:-}" ] || missing="$missing VISUAL_CMD"
   [ "${VISUAL_REAL_ASSETS:-0}" = 1 ] || missing="$missing VISUAL_REAL_ASSETS"
-  [ -s "$spec" ] || missing="$missing spec.md"
+  [ -n "$flow" ] || missing="$missing spec.md"
   [ -n "$missing" ] || return 0
   PLAYTHROUGH_UNCONFIGURED="the feature cannot be closed by anything this loop can measure —$missing is missing. RUN_CMD and VISUAL_CMD are how this project starts its feature and renders it; VISUAL_REAL_ASSETS=1 is the project saying out loud that they run against real assets, which nothing here can check and which is the whole of what makes a playthrough worth persisting; spec.md is the user flow being replayed. Until they are there, every green iteration of this feature is green on its own tests and on nothing else"
   return 1

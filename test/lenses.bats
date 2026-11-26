@@ -358,28 +358,29 @@ lens_diff_headers() {
   # a process could put its own instructions in front of the judge, and what came
   # back would be a real verdict from a real session asked the wrong question.
   #
-  # It is a file with no name now: made, opened twice and unlinked before a byte
-  # goes into it, and handed to the spawn as the read descriptor. The path is not
-  # spelled out here on purpose — what is asserted is that it is a descriptor and
-  # not a directory entry.
+  # The branch hands the text to `session_spawn` since [111], which makes the file
+  # beside the stream, opens it twice and unlinks it before a byte goes into it.
+  # What is asserted is that the judge read the lens's question, and that the
+  # gate's directory holds no name once the lens is over.
+  lens_ticket 01-plain 'src/plain.txt'
+  lens_verdict standards pass
   pack_run '
+    base="$(gate_tree_snapshot)"
+    mkdir -p src && printf "written\n" >src/plain.txt
+    tree="$(gate_tree_snapshot)"
     d="$(mktemp -d "$RALPH_SHIM_STATE/gate.XXXXXX")"
     proc_channel_preflight
-    lenses__prompt_open "$d"
-    printf "left=[%s]\n" "$(ls -A "$d" | tr "\n" " ")"
-    case "$LENSES_PROMPT_PATH" in
-      /dev/fd/*) printf "path=descriptor\n" ;;
-      *) printf "path=[%s]\n" "$LENSES_PROMPT_PATH" ;;
-    esac
-    printf "the question this judge is asked\n" >&"$LENSES_PROMPT_FD"
-    printf "read=[%s]\n" "$(cat "$LENSES_PROMPT_PATH")"
-    lenses__prompt_close'
+    rc=0
+    lenses_review standards 01-plain "$base" "$tree" "$d" >/dev/null || rc=$?
+    printf "rc=%s\n" "$rc"
+    printf "left=[%s]\n" "$(ls -A "$d" | tr "\n" " ")"'
   assert_success
+  assert_output_contains "rc=0"
   assert_output_contains "left=[]"
-  assert_output_contains "path=descriptor"
-  # And it is really the prompt that comes back through it: a channel that carried
+  # And it is really the prompt that reached the judge: a channel that carried
   # nothing would satisfy the two assertions above.
-  assert_output_contains "read=[the question this judge is asked]"
+  run lens_call_stdin standards
+  assert_output_contains "RALPH-LENS-VERDICT"
 }
 
 @test "a lens whose prompt could not be put out of reach is not spawned at all" {
@@ -387,22 +388,32 @@ lens_diff_headers() {
   # it can vouch for must not answer, and a branch that answers nothing is red.
   # Spending a session on a prompt this pack cannot stand behind is the one thing
   # it must not do.
+  lens_ticket 01-plain 'src/plain.txt'
   pack_run 'set +e
-    lenses_review standards 01-alpha basetree nowtree "$RALPH_SHIM_STATE/no-such-directory"
+    base="$(gate_tree_snapshot)"
+    mkdir -p src && printf "written\n" >src/plain.txt
+    tree="$(gate_tree_snapshot)"
+    proc_channel_preflight
+    lenses_review standards 01-plain "$base" "$tree" "$RALPH_SHIM_STATE/no-such-directory"
     printf "rc=%s\n" "$?"'
   assert_output_contains "rc=1"
-  assert_output_contains "could not be handed a prompt no other process can reach"
+  assert_output_contains "could not be handed a prompt no other process can reach — no file could be made for it"
+  assert_equal "$(claude_call_count)" "0"
 }
 
 @test "a lens whose prompt another process opened while it had a name is not spawned" {
   # [103], at the module: the prompt is the instruction handed to the judge, and a
   # process holding its write end could put its own question in front of it. The
   # shared opener refuses the channel, and the lens refuses with the reason.
-  pack_run 'proc_channel_preflight
+  lens_ticket 01-plain 'src/plain.txt'
+  pack_run 'base="$(gate_tree_snapshot)"
+    mkdir -p src && printf "written\n" >src/plain.txt
+    tree="$(gate_tree_snapshot)"
+    proc_channel_preflight
     dir="$(mktemp -d "$RALPH_SHIM_STATE/gate.XXXXXX")"
-    '"$(channel_window_held)"'
+    '"$(channel_window_held '*.prompt.*')"'
     rc=0
-    lenses_review standards 01-alpha basetree nowtree "$dir" || rc=$?
+    lenses_review standards 01-plain "$base" "$tree" "$dir" || rc=$?
     printf "rc=%s\n" "$rc"'
   kill -KILL "$(cat "$SHIM_STATE/holder.pid" 2>/dev/null)" 2>/dev/null || true
   assert_success
@@ -973,7 +984,7 @@ FAKE
   set_config LENSES "standards"
   set_config STERILE_K 1
   lens_verdict standards pass
-  script_window_holder 'ralph-gate.*/lens-standards.jsonl.*'
+  script_window_holder 'ralph-gate.*/lens-standards.jsonl.??????'
 
   run_loop_own_tmp
   local said="$output" code="$status"
@@ -987,5 +998,31 @@ FAKE
   esac
   window_holder_named "$said" ||
     fail "the refusal does not name a process the holder started ($(tr '\n' ' ' <"$SHIM_STATE/window.held")): $said"
+  refute_output_contains "standards=green"
+}
+
+@test "a lens whose prompt another process holds is never asked, is red, and the run says who" {
+  # [111], in a whole run: the lens's prompt is made beside its stream by
+  # `session_spawn`, and a process that opened it in the instant it had a name gets
+  # the lens refused — red, even on a lens that would have said pass.
+  use_tickets 01-alpha
+  set_config LENSES "standards"
+  set_config STERILE_K 1
+  lens_verdict standards pass
+  script_window_holder 'ralph-gate.*/lens-standards.jsonl.prompt.*'
+
+  run_loop_own_tmp
+  local said="$output" code="$status"
+  window_holders_stop
+
+  assert_file_exists "$SHIM_STATE/window.held"
+  [ "$code" = 4 ] || fail "the run ended $code over a lens that was never asked: $said"
+  case "$said" in
+    *"the standards lens could not be handed a prompt no other process can reach"*) ;;
+    *) fail "the run does not say why the lens was red: $said" ;;
+  esac
+  window_holder_named "$said" ||
+    fail "the refusal does not name a process the holder started ($(tr '\n' ' ' <"$SHIM_STATE/window.held")): $said"
+  assert_equal "$(lens_call_count standards)" "0"
   refute_output_contains "standards=green"
 }

@@ -338,59 +338,20 @@ lenses__stream() {
   printf '%s/lens-%s.jsonl\n' "$1" "$2"
 }
 
-# Where the two ends of a prompt no other process can open live. Same shape as
-# the gate's note channel and for the same reason, one tier down: a file made in
-# the gate's directory, opened to write and to read, and unlinked before a byte
-# goes into it ([94]).
+# A lens's prompt has had no name since [94], and it is the one object of the
+# gate's directory a rewrite turns into a *green*: it is the instruction handed to
+# the judge — it says which lens this is, what question to answer and to end on a
+# verdict line — and it was written by the branch and read back by `claude` a
+# moment later, from a path anything watching `$TMPDIR` could guess from the
+# lens's name. Between those two moments a process could put its own instructions
+# in front of the judge, and nothing downstream would tell the difference: the
+# stream would carry a real verdict from a real session asked the wrong question.
 #
-# The prompt is the one object of that directory a rewrite turns into a *green*.
-# It is the instruction handed to the judge — it says which lens this is, what
-# question to answer and to end on a verdict line — and it was written by the
-# branch and read back by `claude` a moment later, from a path anything watching
-# `$TMPDIR` could guess from the lens's name. Between those two moments a process
-# could put its own instructions in front of the judge, and nothing downstream
-# would tell the difference: the stream would carry a real verdict from a real
-# session asked the wrong question.
-#
-# Two numbers, literals for the reason the gate's two are, and 6 and 7 rather
-# than 8 and 9 because a lens branch holds all four at once. The write end is
-# closed before the lens asks for its session, and 7 is then the write end of the
-# session's own stream for the instant `session_spawn` holds it ([97]) — 3 and 7
-# being the only two numbers free in every shell that spawns one.
-LENSES_PROMPT_FD=7
-LENSES_PROMPT_BACK=6
-
-# Not a value on stdout, because `exec` in a command substitution opens
-# descriptors in a subshell that is gone by the time the caller reads them. The
-# path comes back in a variable instead, the way `proc_group_fork` answers
-# through PROC_GROUP_PID.
-LENSES_PROMPT_PATH=''
-
-# Opened by the shared opener ([103]), which serves the channel only once its name
-# is gone and nothing but this shell holds it. Until then it lived, like the
-# gate's notes and the receipt, on "a stranger cannot find it" — and a process that
-# polls `$TMPDIR` without sleeping finds the name in the instant between the
-# `mktemp` and the unlink every time. A directory this cannot use ends in the
-# opener too, with no file, so that every refusal says its reason the same way.
-lenses__prompt_open() {
-  local dir="$1" file=''
-  LENSES_PROMPT_PATH=''
-  if [ -n "$dir" ] && [ -d "$dir" ]; then
-    file="$(mktemp "$dir/prompt.XXXXXX")" || file=''
-  fi
-  proc_channel_open "$LENSES_PROMPT_FD" "$LENSES_PROMPT_BACK" "$file" || return 1
-  # The read end named as a path, because `session_spawn` takes a path and opens
-  # it: on darwin that is a `dup` of this descriptor, which is what makes it
-  # readable at all once the name is gone.
-  LENSES_PROMPT_PATH="/dev/fd/$LENSES_PROMPT_BACK"
-  return 0
-}
-
-lenses__prompt_close() {
-  eval "exec $LENSES_PROMPT_FD>&- $LENSES_PROMPT_BACK<&-" 2>/dev/null || true
-  LENSES_PROMPT_PATH=''
-  return 0
-}
+# [94] closed it here, on a channel of this module's own (7 and 6). [111] moved
+# that channel into `session_spawn`, because every session's prompt had the same
+# hole and a second caller makes a private mechanism public: the branch hands the
+# text over, and the file is made, served, written and closed where the session is
+# spawned.
 
 # One lens, as a gate branch: findings on stdout, the verdict as the exit code.
 #
@@ -400,7 +361,7 @@ lenses__prompt_close() {
 # nobody wired up must not be indistinguishable from a gate everything passes.
 lenses_review() {
   local name="$1" ticket="$2" base="$3" tree="$4" dir="$5"
-  local stream promptfile
+  local stream prompt
   local verdict posture rc=0
   stream="$(lenses__stream "$dir" "$name")"
 
@@ -419,23 +380,11 @@ lenses_review() {
     return 1
   fi
 
-  if ! lenses__prompt_open "$dir"; then
-    printf 'the %s lens could not be handed a prompt no other process can reach — %s — refusing to spend a session on a question this gate cannot vouch for\n' \
-      "$name" "$PROC_CHANNEL_REFUSAL"
-    return 1
-  fi
-  promptfile="$LENSES_PROMPT_PATH"
-
-  if ! lenses__write_prompt "$name" "$ticket" "$base" "$tree" >&"$LENSES_PROMPT_FD"; then
-    lenses__prompt_close
+  if ! prompt="$(lenses__write_prompt "$name" "$ticket" "$base" "$tree")"; then
     printf 'the %s lens has nothing to review: this iteration changed no file the gate can see\n' \
       "$name"
     return 1
   fi
-  # The write end goes before the session does, so that what the judge is given
-  # cannot be added to once it has been written — by this shell or by anything
-  # that would otherwise inherit the descriptor.
-  eval "exec $LENSES_PROMPT_FD>&-"
 
   # The write end of the channel the gate reads its branches' second answers on
   # ([94]) is not this session's to hold, nor anything's it leaves behind — and it
@@ -447,16 +396,23 @@ lenses_review() {
   # Unquoted on purpose: the posture is several flags, and one string is what keeps
   # them in one definition a test can read.
   # shellcheck disable=SC2046
-  session_spawn "$promptfile" "$stream" $(lenses_posture) || rc=$?
-  lenses__prompt_close
+  session_spawn "$prompt" "$stream" $(lenses_posture) || rc=$?
 
-  # A lens whose stream could not be opened on a channel nothing else holds was
-  # never asked: red, and the reason, like a prompt the gate could not vouch for.
-  if [ -n "${RALPH_SESSION_REFUSAL:-}" ]; then
-    printf 'the %s lens could not be given a stream no other process can write into — %s — refusing to spend a session on testimony this gate cannot vouch for\n' \
-      "$name" "$RALPH_SESSION_REFUSAL"
-    return 1
-  fi
+  # A lens whose prompt or stream could not be opened on a channel nothing else
+  # holds was never asked: red, and the reason. Two sentences, because they are two
+  # different things this gate could not vouch for — the question, and the answer.
+  case "${RALPH_SESSION_REFUSED:-}" in
+    prompt)
+      printf 'the %s lens could not be handed a prompt no other process can reach — %s — refusing to spend a session on a question this gate cannot vouch for\n' \
+        "$name" "$RALPH_SESSION_REFUSAL"
+      return 1
+      ;;
+    stream)
+      printf 'the %s lens could not be given a stream no other process can write into — %s — refusing to spend a session on testimony this gate cannot vouch for\n' \
+        "$name" "$RALPH_SESSION_REFUSAL"
+      return 1
+      ;;
+  esac
 
   verdict="$(session_stream | lenses__verdict)"
 

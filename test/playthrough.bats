@@ -876,7 +876,8 @@ FAKE
     'printf "%s\n" "$!" >"$RALPH_SHIM_STATE/under.pid"' \
     'sleep 120' >"$SHIM_STATE/server.sh"
 
-  pack_run 'rc=0
+  pack_run 'proc_channel_preflight
+    rc=0
     playthrough__bounded "$RALPH_SHIM_STATE/out" 1 "bash $RALPH_SHIM_STATE/server.sh" \
       "the project of this test" || rc=$?
     printf "rc=%s\n" "$rc"'
@@ -908,7 +909,8 @@ FAKE
     'nohup sleep 120 >/dev/null 2>&1 &' \
     'printf "%s\n" "$!" >"$RALPH_SHIM_STATE/under.pid"' >"$SHIM_STATE/quick.sh"
 
-  pack_run 'rc=0
+  pack_run 'proc_channel_preflight
+    rc=0
     playthrough__bounded "$RALPH_SHIM_STATE/out" 1 "bash $RALPH_SHIM_STATE/quick.sh" \
       "the project of this test" || rc=$?
     printf "rc=%s\n" "$rc"'
@@ -926,6 +928,32 @@ FAKE
       fail "the process the command left behind was never asked to stop"
     fi
   done
+}
+
+@test "the shell that ran a project command holds no end of its transcript, and read it whole" {
+  # [111]: the transcript is a channel, its write end let go of the moment the
+  # command is forked and its read end once it has been read. Asked by writing,
+  # never by listing ([96], [101]). And what was read is the command's output,
+  # bounded and counted, or the two halves above would hold of a channel that
+  # carried nothing.
+  fd_forger
+  printf '%s\n' '#!/usr/bin/env bash' 'i=0' \
+    'while [ "$i" -lt 205 ]; do printf "line %s\n" "$i"; i=$((i + 1)); done' >"$SHIM_STATE/talk.sh"
+  pack_run 'proc_channel_preflight
+    rc=0
+    playthrough__bounded "$RALPH_SHIM_STATE/out" 0 "bash $RALPH_SHIM_STATE/talk.sh" \
+      "the project of this test" || rc=$?
+    printf "rc=%s\n" "$rc"
+    printf "%s\n" "$PLAYTHROUGH_TRANSCRIPT" | tail -2
+    "$RALPH_SHIM_STATE/fd-forger" "forged into a transcript" "$RALPH_SHIM_STATE/forger.log"'
+  assert_success
+  assert_output_contains "rc=0"
+  assert_output_contains "line 199"
+  assert_output_contains "... [200 of 205 lines kept]"
+  refute_output_contains "line 200"
+  assert_forger_found_nothing "$SHIM_STATE/forger.log" "the shell that ran the command"
+  run bash -c "ls -a '$SHIM_STATE' | grep '^out' || true"
+  assert_equal "$output" ""
 }
 
 # ── [97] the value gate's own testimony ──────────────────────────────────────
@@ -1029,7 +1057,7 @@ playthrough__contract_hole() {
 
 @test "a value gate whose stream another process holds judges nothing, and says who" {
   use_tickets 01-alpha
-  script_window_holder 'ralph-playthrough.*/session.jsonl.*'
+  script_window_holder 'ralph-playthrough.*/session.jsonl.??????'
 
   run_loop_own_tmp
   local said="$output" code="$status"
@@ -1045,4 +1073,79 @@ playthrough__contract_hole() {
     fail "the refusal does not name a process the holder started ($(tr '\n' ' ' <"$SHIM_STATE/window.held")): $said"
   assert_file_contains "$(playthrough_file)" "**Verdict:** refused"
   assert_equal "$(playthrough_call_count)" "0"
+}
+
+@test "a value gate whose prompt another process holds judges nothing, and says who" {
+  # [111]: the value gate's prompt, on the channel `session_spawn` makes for it.
+  use_tickets 01-alpha
+  script_window_holder 'ralph-playthrough.*/session.jsonl.prompt.*'
+
+  run_loop_own_tmp
+  local said="$output" code="$status"
+  window_holders_stop
+
+  assert_file_exists "$SHIM_STATE/window.held"
+  [ "$code" = 4 ] || fail "the feature closed on a value gate that was never asked: $said"
+  case "$said" in
+    *"nothing was judged: the value gate's session was never spawned — the prompt it would have read could not be opened on a channel no other process holds"*) ;;
+    *) fail "the run does not say the value gate was never spawned: $said" ;;
+  esac
+  window_holder_named "$said" ||
+    fail "the refusal does not name a process the holder started ($(tr '\n' ' ' <"$SHIM_STATE/window.held")): $said"
+  assert_file_contains "$(playthrough_file)" "**Verdict:** refused"
+  assert_equal "$(playthrough_call_count)" "0"
+}
+
+@test "a value gate whose transcript another process holds runs nothing, and says who" {
+  # [111]: the transcript of a project command is a channel too, made in the value
+  # gate's directory. Opened by somebody else in the instant it had a name, it is
+  # refused, and the command is not run on it: evidence this gate cannot vouch for.
+  use_tickets 01-alpha
+  script_window_holder 'ralph-playthrough.*/run.out.*'
+
+  run_loop_own_tmp
+  local said="$output" code="$status"
+  window_holders_stop
+
+  assert_file_exists "$SHIM_STATE/window.held"
+  [ "$code" = 4 ] || fail "the feature closed on a transcript nobody could vouch for: $said"
+  case "$said" in
+    *"nothing was judged: the transcript of RUN_CMD could not be opened on a channel no other process holds, so the command was not run"*) ;;
+    *) fail "the run does not say the transcript was refused: $said" ;;
+  esac
+  window_holder_named "$said" ||
+    fail "the refusal does not name a process the holder started ($(tr '\n' ' ' <"$SHIM_STATE/window.held")): $said"
+  assert_file_contains "$(playthrough_file)" "**Verdict:** refused"
+  assert_equal "$(stub_call_count run)" "0"
+  assert_equal "$(playthrough_call_count)" "0"
+}
+
+@test "a process the session left behind reaches nothing the value gate's judge or its document reads" {
+  # [111], one tier: the value gate's prompt, the transcripts of the project's own
+  # commands — which write, or a survivor waiting for content would have nothing to
+  # wait for — and the run's copy of the user flow, rewritten once `RUN_CMD` has
+  # started. Measured at the triage of [111] (`sondes/triage-111/q1`, Q1): all four
+  # reached the judge, and the transcripts reached the document after its session.
+  use_tickets 01-alpha
+  printf 'server listening on :8080\nGET / 200\n' >"$SHIM_STATE/stub-run.out"
+  printf 'screenshot taken: home.png\n' >"$SHIM_STATE/stub-visual.out"
+  script_input_survivor
+
+  run_loop_own_tmp
+  local said="$output" code="$status"
+  stop_input_survivor
+
+  # Alive in the value gate's directory, and after the flow was read ([80]).
+  assert_file_contains "$SHIM_STATE/survivor.saw" "playthrough"
+  assert_file_contains "$SHIM_STATE/survivor.forged" "FORGED-111-SPEC"
+
+  [ "$code" = 0 ] || fail "the run ended $code: $said"
+  assert_file_contains "$(playthrough_file)" "**Verdict:** pass"
+  assert_input_survivor_reached_nothing
+  # The same bytes in the judge's prompt and in the document.
+  run playthrough_call_stdin 1
+  assert_output_contains "server listening on :8080"
+  assert_output_contains "screenshot taken: home.png"
+  assert_file_contains "$(playthrough_file)" "server listening on :8080"
+  assert_file_contains "$(playthrough_file)" "screenshot taken: home.png"
 }

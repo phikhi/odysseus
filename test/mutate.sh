@@ -642,7 +642,7 @@ mutation "07 a quarantined ticket is only logged, not taken off the frontier" "$
   test/failures.bats "own tickets"
 
 mutation "07 a plan is read even from a session that wrote the tracker" "$FAILURES" \
-  's/  if ! failures_quarantine_strays "\$ticket" "\$seen" "\$mark"; then\n    rm -f "\$plan" "\$plan.prompt"\n    return 1\n  fi\n//' \
+  's/  if ! failures_quarantine_strays "\$ticket" "\$seen" "\$mark"; then\n    rm -f "\$plan"\n    return 1\n  fi\n//' \
   test/failures.bats "whole plan refused"
 
 # Turned round by [13], and the label with it. [07] wrote "a git that refuses the
@@ -756,7 +756,7 @@ mutation "21 the tracker the session staged stays staged" "$TRACKER" \
   test/failures.bats "stay staged"
 
 mutation "21 a plan is read from a session that edited the tracker" "$FAILURES" \
-  's/  if ! failures_protect_tracker "\$ticket" "\$tracker_pin" "\$mark"; then\n    rm -f "\$plan" "\$plan.prompt"\n    return 1\n  fi\n//' \
+  's/  if ! failures_protect_tracker "\$ticket" "\$tracker_pin" "\$mark"; then\n    rm -f "\$plan"\n    return 1\n  fi\n//' \
   test/failures.bats "edits the tracker has its whole plan"
 
 mutation "21 a session's own commit survives its green gate" "$FAILURES" \
@@ -2965,7 +2965,7 @@ mutation "45 a retry nothing will spend is presented as a plan" "$RECEIPT" \
 # ordinary session with Edit, Write and Bash, standing in the tree of the very
 # iteration it is reviewing.
 mutation "14 the retro subagent is spawned able to write" "$RETRO" \
-  's/  session_spawn "\$dir\/prompt" "\$stream" \$\(lenses_posture\) \|\| true/  session_spawn "\$dir\/prompt" "\$stream" || true/m' \
+  's/  session_spawn "\$prompt" "\$stream" \$\(lenses_posture\) \|\| true/  session_spawn "\$prompt" "\$stream" || true/m' \
   test/retro.bats "no tool that can write"
 
 mutation "14 the retro runs on the delivery tier" "$RETRO" \
@@ -4919,7 +4919,7 @@ mutation "11 a project that never claimed real assets closes features all the sa
 
 # The model half: read-only, and silent means red.
 mutation "11 the value gate is spawned with the tools that write" "$PLAYTHROUGH" \
-  's/  session_spawn "\$dir\/prompt" "\$stream" \$\(lenses_posture\) \|\| true\n/  session_spawn "\$dir\/prompt" "\$stream" || true\n/' \
+  's/  session_spawn "\$prompt" "\$stream" \$\(lenses_posture\) \|\| true\n/  session_spawn "\$prompt" "\$stream" || true\n/' \
   test/playthrough.bats "cannot write"
 
 mutation "11 a value gate that answered no verdict at all closes the feature" "$PLAYTHROUGH" \
@@ -6262,7 +6262,7 @@ mutation "81 the refusal names the control and not the file" "$GATE" \
 # The value gate's own refusal, which is the false green of §3: the copy is
 # there, its content is a flow the session wrote, and the feature closes on it.
 mutation "81 the value gate replays whatever is in its copy" "$PLAYTHROUGH" \
-  's/  if ! gate_witness_intact "\$spec"; then/  if false; then/' \
+  's/  if ! gate_witness_vouches "\$spec" "\$flow"; then/  if false; then/' \
   test/playthrough.bats "does not get the feature closed"
 
 # The three entries that held [81]'s put-back of the lesson index —
@@ -7209,8 +7209,11 @@ mutation "94 the prompt of a lens keeps its name" "$PROC" \
   's/^  rm -f "\$file"\n  if ! proc__channel_alone/  if ! proc__channel_alone/m' \
   test/lenses.bats "no name for another process to rewrite"
 
-mutation "94 a lens is spawned with a prompt anything can rewrite" "$LENSES_LIB" \
-  's/^lenses__prompt_open\(\) \{/lenses__prompt_open() { return 1;/m' \
+# Re-anchored by [111]: the lens's own channel is gone, and the branch hands the
+# text to `session_spawn`. What the entry still removes is the question reaching
+# the judge at all.
+mutation "94 a lens is spawned without the question its branch wrote" "$LENSES_LIB" \
+  's/  session_spawn "\$prompt" "\$stream" \$\(lenses_posture\) \|\| rc=\$\?/  session_spawn "" "\$stream" \$(lenses_posture) || rc=\$?/' \
   test/lenses.bats "handed the diff, not just the names"
 
 # ── [96] where the audit receipt is assembled ────────────────────────────────
@@ -7430,8 +7433,9 @@ mutation "103 the gate opens its notes without asking who holds them" "$GATE" \
   's/  proc_channel_open "\$GATE_NOTES_FD" "\$GATE_NOTES_BACK" "\$file"/  [ -n "\$file" ] && eval "exec \$GATE_NOTES_FD<>\\"\\\$file\\" \$GATE_NOTES_BACK<\\"\\\$file\\"" && rm -f "\$file"/' \
   test/gate.bats "while they had a name refuses to run"
 
-mutation "103 a lens opens its prompt without asking who holds it" "$LENSES_LIB" \
-  's/  proc_channel_open "\$LENSES_PROMPT_FD" "\$LENSES_PROMPT_BACK" "\$file" \|\| return 1/  [ -n "\$file" ] && eval "exec \$LENSES_PROMPT_FD<>\\"\\\$file\\" \$LENSES_PROMPT_BACK<\\"\\\$file\\"" && rm -f "\$file" || return 1/' \
+# Re-anchored by [111]: the opener of a lens's prompt is `session_spawn`'s now.
+mutation "103 a lens opens its prompt without asking who holds it" "$SESSION" \
+  's/  if ! proc_channel_open "\$SESSION_PROMPT_FD" "\$SESSION_PROMPT_BACK" "\$file"; then/  if ! { [ -n "\$file" ] && eval "exec \$SESSION_PROMPT_FD<>\\"\\\$file\\" \$SESSION_PROMPT_BACK<\\"\\\$file\\"" && rm -f "\$file"; }; then/' \
   test/lenses.bats "while it had a name is not spawned"
 
 # The lister, launched holding what the shell that asks holds. Written first as a
@@ -8107,7 +8111,7 @@ mutation "97 the retro's stream keeps its name" "$SESSION" \
 # The write end kept past the fork: whatever this shell starts afterwards holds a
 # writer of a stream it is not the session of.
 mutation "97 the stream's write end outlives the fork" "$SESSION" \
-  's/  eval "exec \$SESSION_STREAM_FD>&-"\n//' \
+  's/  eval "exec \$SESSION_STREAM_FD>&- \$SESSION_PROMPT_BACK<&-"\n/  eval "exec \$SESSION_PROMPT_BACK<&-"\n/' \
   test/smart-zone.bats "holds no end of its stream afterwards"
 
 # The rest of the stream left unread: what a session writes while it is being
@@ -8129,13 +8133,13 @@ mutation "97 the peak context is never kept" "$MONITOR" \
 
 # A refused channel, said by nobody.
 mutation "97 a refused stream says nothing" "$SESSION" \
-  's/    RALPH_SESSION_REFUSAL="\$PROC_CHANNEL_REFUSAL"\n    return 1\n/    return 1\n/' \
+  's/    RALPH_SESSION_REFUSED=stream\n    RALPH_SESSION_REFUSAL="\$PROC_CHANNEL_REFUSAL"\n    return 1\n/    return 1\n/' \
   test/smart-zone.bats "never spawned, and says who"
 
 # And left to fall through to the spawn, whose redirection then refuses `claude`
 # with a `Bad file descriptor` where the caller's sentence should be.
 mutation "97 a refused stream falls through to the spawn" "$SESSION" \
-  's/    RALPH_SESSION_REFUSAL="\$PROC_CHANNEL_REFUSAL"\n    return 1\n/    RALPH_SESSION_REFUSAL="\$PROC_CHANNEL_REFUSAL"\n/' \
+  's/    RALPH_SESSION_REFUSED=stream\n    RALPH_SESSION_REFUSAL="\$PROC_CHANNEL_REFUSAL"\n    return 1\n/    RALPH_SESSION_REFUSED=stream\n    RALPH_SESSION_REFUSAL="\$PROC_CHANNEL_REFUSAL"\n/' \
   test/smart-zone.bats "never spawned, and says who"
 
 # A reader that stops early taking the shell down under `pipefail`.
@@ -8145,7 +8149,7 @@ mutation "97 a reader that stops early takes the shell down" "$SESSION" \
 
 # Each tier's sentence for a stream it could not have.
 mutation "97 a lens never says why it was not asked" "$LENSES_LIB" \
-  's/  if \[ -n "\$\{RALPH_SESSION_REFUSAL:-\}" \]; then\n    printf \x27the %s lens could not be given/  if false; then\n    printf \x27the %s lens could not be given/' \
+  's/    stream\)\n      printf \x27the %s lens could not be given/    never)\n      printf \x27the %s lens could not be given/' \
   test/lenses.bats "a lens whose stream another process holds"
 
 mutation "97 a delivery never says its session was not spawned" "$LOOP" \
@@ -8173,6 +8177,93 @@ mutation "97 a session spawned somewhere nobody ranked" "$CAPABILITY" \
 mutation "97 the copy of a stream read past its one reader" "$RETRO" \
   's/  findings="\$\(session_stream \| lenses_findings\)"\n/  findings="\$(session_stream | lenses_findings)"\n  : "\$\{MONITOR_LINES[*]+x\}"\n/' \
   test/gate.bats "the copy of a stream is named nowhere"
+
+# ── [111] what a session is handed to read has no name ───────────────────────
+#
+# The name, given back to the prompt: a file at the place, both ends opened on it,
+# never unlinked and never asked who holds it — the shape every caller had before
+# this ticket, at the one place that makes the file now. One edit, three tests,
+# one per reader the triage of [111] measured the survivor reaching: the next
+# delivery and both judges (the canary walks all three), the retro alone, and the
+# value gate alone. The retro's was first aimed at the survivor of [112], whose
+# exclusion this ticket lifted, and came out VACUOUS: that survivor walks all of
+# `$TMPDIR` by content on every turn, too slow for a window of a tenth of a second.
+mutation "111 the next delivery's prompt is a named file again" "$SESSION" \
+  's/  file="\$\(mktemp "\$place.prompt.XXXXXX" 2>\/dev\/null\)" \|\| file=\x27\x27\n  if ! proc_channel_open "\$SESSION_PROMPT_FD" "\$SESSION_PROMPT_BACK" "\$file"; then/  file="\$place.prompt"\n  if ! eval "exec 7>\\"\\\$file\\" 6<\\"\\\$file\\""; then/' \
+  test/canary.bats "reaches nothing a later session is handed to read"
+
+# And the same edit against the one witness no timing decides: a prompt with a name
+# for the whole of the session is in `.scratch/<feature>/`, where an unfiltered
+# `git add -A` stages it in the project's index.
+mutation "111 the delivery's prompt can be staged again" "$SESSION" \
+  's/  file="\$\(mktemp "\$place.prompt.XXXXXX" 2>\/dev\/null\)" \|\| file=\x27\x27\n  if ! proc_channel_open "\$SESSION_PROMPT_FD" "\$SESSION_PROMPT_BACK" "\$file"; then/  file="\$place.prompt"\n  if ! eval "exec 7>\\"\\\$file\\" 6<\\"\\\$file\\""; then/' \
+  test/failures.bats "a tracker the session staged does not stay staged"
+
+mutation "111 the retro's prompt is a named file again" "$SESSION" \
+  's/  file="\$\(mktemp "\$place.prompt.XXXXXX" 2>\/dev\/null\)" \|\| file=\x27\x27\n  if ! proc_channel_open "\$SESSION_PROMPT_FD" "\$SESSION_PROMPT_BACK" "\$file"; then/  file="\$place.prompt"\n  if ! eval "exec 7>\\"\\\$file\\" 6<\\"\\\$file\\""; then/' \
+  test/retro.bats "reaches nothing the retro's judge reads"
+
+mutation "111 the value gate's prompt is a named file again" "$SESSION" \
+  's/  file="\$\(mktemp "\$place.prompt.XXXXXX" 2>\/dev\/null\)" \|\| file=\x27\x27\n  if ! proc_channel_open "\$SESSION_PROMPT_FD" "\$SESSION_PROMPT_BACK" "\$file"; then/  file="\$place.prompt"\n  if ! eval "exec 7>\\"\\\$file\\" 6<\\"\\\$file\\""; then/' \
+  test/playthrough.bats "reaches nothing the value gate's judge or its document reads"
+
+# The transcripts back in files, read for the prompt after the sweep and read
+# again for the document once the judge's session is over: the shape of the code
+# before this ticket, whose second reading printed what a survivor had appended
+# under "this loop ran them, no model did".
+mutation "111 the document re-reads the transcripts from a file" "$PLAYTHROUGH" \
+  's/  proc_group_fork "\$\(ralph_project_root\)" "\$cmd" >&"\$PLAYTHROUGH_TRANSCRIPT_FD" 2>&1/  proc_group_fork "\$(ralph_project_root)" "\$cmd" >"\$place" 2>&1/; s/  PLAYTHROUGH_TRANSCRIPT="\$\(playthrough__bound <&"\$PLAYTHROUGH_TRANSCRIPT_BACK"\)" \|\|/  PLAYTHROUGH_TRANSCRIPT="\$(playthrough__bound <"\$place")" ||/; s/    "\$runout" "\$visout"; then\n/    "\$(playthrough__bound <"\$dir\/run.out")" "\$(playthrough__bound <"\$dir\/visual.out")"; then\n/' \
+  test/playthrough.bats "reaches nothing the value gate's judge or its document reads"
+
+# The write end of a transcript kept by the pilot past the fork.
+mutation "111 the transcript's write end outlives the fork" "$PLAYTHROUGH" \
+  's/  pid="\$PROC_GROUP_PID"\n  eval "exec \$PLAYTHROUGH_TRANSCRIPT_FD>&-"\n/  pid="\$PROC_GROUP_PID"\n/' \
+  test/playthrough.bats "holds no end of its transcript"
+
+# The flow read a second time for the judge, after the commands have run: the
+# check answers for one reading and the judge is handed another.
+mutation "111 the flow is read again after its check" "$PLAYTHROUGH" \
+  's/  prompt="\$\(playthrough__prompt "\$flow" "\$tree"/  prompt="\$(playthrough__prompt "\$(cat "\$spec")" "\$tree"/' \
+  test/playthrough.bats "reaches nothing the value gate's judge or its document reads"
+
+# A refused prompt, said by nobody; and left to fall through to the write.
+mutation "111 a refused prompt says nothing" "$SESSION" \
+  's/    RALPH_SESSION_REFUSED=prompt\n    RALPH_SESSION_REFUSAL="\$PROC_CHANNEL_REFUSAL"\n    return 1\n/    return 1\n/' \
+  test/smart-zone.bats "a session whose prompt someone else holds"
+
+mutation "111 a refused prompt falls through to the spawn" "$SESSION" \
+  's/    RALPH_SESSION_REFUSED=prompt\n    RALPH_SESSION_REFUSAL="\$PROC_CHANNEL_REFUSAL"\n    return 1\n/    RALPH_SESSION_REFUSED=prompt\n    RALPH_SESSION_REFUSAL="\$PROC_CHANNEL_REFUSAL"\n/' \
+  test/smart-zone.bats "a session whose prompt someone else holds"
+
+# Which channel it was, lost: every refusal said as the stream's.
+mutation "111 a refused prompt is told as the stream" "$SESSION" \
+  's/    prompt\) printf \x27the prompt it would have read\\n\x27 ;;\n//' \
+  test/smart-zone.bats "a session whose prompt someone else holds"
+
+# Each caller's sentence for a prompt it could not hand over, in a whole run.
+mutation "111 a delivery never says its prompt was refused" "$LOOP" \
+  's/  if \[ -n "\$\{RALPH_SESSION_REFUSAL:-\}" \]; then\n    loop_log "\$ticket: no session was spawned/  if false; then\n    loop_log "\$ticket: no session was spawned/' \
+  test/loop-happy-path.bats "a delivery whose prompt another process holds"
+
+mutation "111 a retro never says its prompt was refused" "$RETRO" \
+  's/  if \[ -n "\$\{RALPH_SESSION_REFUSAL:-\}" \]; then\n    receipt_note "no lesson was distilled from this iteration: the retro session/  if false; then\n    receipt_note "no lesson was distilled from this iteration: the retro session/' \
+  test/retro.bats "a retro whose prompt another process holds"
+
+mutation "111 the value gate never says its prompt was refused" "$PLAYTHROUGH" \
+  's/  if \[ -n "\$\{RALPH_SESSION_REFUSAL:-\}" \]; then\n    outcome="nothing was judged: the value gate/  if false; then\n    outcome="nothing was judged: the value gate/' \
+  test/playthrough.bats "a value gate whose prompt another process holds"
+
+mutation "111 a lens never says its prompt was refused" "$LENSES_LIB" \
+  's/    prompt\)\n      printf \x27the %s lens could not be handed/    never)\n      printf \x27the %s lens could not be handed/' \
+  test/lenses.bats "a lens whose prompt another process holds is never asked"
+
+mutation "111 a re-slice never says its prompt was refused" "$FAILURES" \
+  's/  if \[ -n "\$\{RALPH_SESSION_REFUSAL:-\}" \]; then\n    failures__gap "\$ticket: the re-slice session was never spawned/  if false; then\n    failures__gap "\$ticket: the re-slice session was never spawned/' \
+  test/failures.bats "a re-slice whose prompt another process holds"
+
+mutation "111 the value gate judges on a transcript it could not vouch for" "$PLAYTHROUGH" \
+  's/  if \[ -n "\$PLAYTHROUGH_TRANSCRIPT_REFUSAL" \]; then\n    playthrough__transcript_refused RUN_CMD/  if false; then\n    playthrough__transcript_refused RUN_CMD/' \
+  test/playthrough.bats "a value gate whose transcript another process holds"
 
 # ── [112] the lesson index is a state of the pilot, and in no file ───────────
 #

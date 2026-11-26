@@ -309,14 +309,20 @@ $brief
 BRIEF
 }
 
-# One iteration's session: the ticket prompt on a file, then the spawn every
-# caller shares (see lib/session.sh — the failure policy re-slices through the
-# same one, so neither can quietly become the less fresh of the two).
+# One iteration's session: the ticket prompt, then the spawn every caller shares
+# (see lib/session.sh — the failure policy re-slices through the same one, so
+# neither can quietly become the less fresh of the two).
+#
+# Handed over as text ([111]). It used to be a file beside the stream,
+# `.session.<pilot>.<n>.jsonl.prompt`, named for the whole of the session in a
+# directory nothing guards, and a process an earlier iteration's session left
+# behind put its own line in the next ticket's prompt (measured at the triage of
+# [111], `sondes/triage-111/q1`, Q2). `session_spawn` makes the file now, and it
+# has a name only for the instant the opener takes to unlink it.
 loop_spawn_session() {
-  local ticket="$1" outfile="$2" promptfile="$2.prompt" rc=0
-  loop_session_prompt "$ticket" >"$promptfile"
-  session_spawn "$promptfile" "$outfile" || rc=$?
-  rm -f "$promptfile"
+  local ticket="$1" outfile="$2" prompt rc=0
+  prompt="$(loop_session_prompt "$ticket")"
+  session_spawn "$prompt" "$outfile" || rc=$?
   return "$rc"
 }
 
@@ -598,10 +604,14 @@ loop__journal_tracker_findings() {
 # number of its range that no other one holds — taken from `LOOP_SLOTS`, never
 # probed, since a probe of a descriptor in bash lies ([101]). 3 to 9 are taken —
 # a session's stream (3 to read, and 7 to write between its open and the fork:
-# `session_spawn`, [97]), the receipt (5, 4), a lens's prompt (7, 6, its write end
-# closed before its session's stream is opened on 7), the gate's notes (9, 8) —
-# and 255 is where bash keeps the script it reads; this paragraph is the one
-# census of every number the pack opens. So the write end is 10 and the read ends
+# `session_spawn`, [97]), a session's prompt (6 to read until the fork, after which
+# `claude` alone holds it as its stdin, and 7 to write until it is written, closed
+# before the stream is opened on 7: `session_spawn`, [111]), a transcript of the
+# value gate's commands (7 to write until the fork, 6 to read once the command is
+# swept, each closed before the next channel is opened: `playthrough__bounded`,
+# [111]), the receipt (5, 4), the gate's notes (9, 8) — and 255 is where bash keeps
+# the script it reads; this paragraph is the one census of every number the pack
+# opens. So the write end is 10 and the read ends
 # 11 to 254, which bounds `MAX_PARALLEL` at 244: refused above that rather than
 # read as less ([31]). bash saves a descriptor it redirects
 # onto the lowest free number from 10 up, and none of that can be standing on one
@@ -948,11 +958,10 @@ loop__iterate() {
   receipt_fact provisioned "$provisioned"
 
   outfile="$(ralph_feature_dir)/.session.$$.$n.jsonl"
-  # Where the session's stream is made and its prompt written. The stream has a name
-  # only for the instant `session_spawn` takes to open and unlink it ([97]); the
-  # prompt keeps this one until the session is over. `$$` is the pilot in every one
-  # of these shells — bash 3.2 has no BASHPID — so the iteration's number is what
-  # makes two concurrent prompts two files.
+  # Where the session's stream and its prompt are made. Each has a name only for
+  # the instant `session_spawn` takes to open and unlink it ([97], [111]). `$$` is
+  # the pilot in every one of these shells — bash 3.2 has no BASHPID — so the
+  # iteration's number is what keeps two concurrent places apart.
   # Both taken before the spawn, and they are not the same snapshot. The tree
   # is the state this session inherited, and what the scope-guard measures it
   # against. The commit is where the rollback puts HEAD back: a tree object is
@@ -991,13 +1000,13 @@ loop__iterate() {
   retro_hold_state || true
   rc=0
   loop_spawn_session "$ticket" "$outfile" || rc=$?
-  # A session that was never spawned, because the channel its stream would have
-  # been written on was held by somebody else ([97]). A failed attempt like a crash,
-  # and said: a process of this user is watching the places this pack makes files,
-  # and the pid is in the clause.
+  # A session that was never spawned, because a channel it would have been handed —
+  # the prompt it reads ([111]) or the stream it writes ([97]) — was held by
+  # somebody else. A failed attempt like a crash, and said: a process of this user
+  # is watching the places this pack makes files, and the pid is in the clause.
   if [ -n "${RALPH_SESSION_REFUSAL:-}" ]; then
-    loop_log "$ticket: no session was spawned — the stream it would have written could not be opened on a channel no other process holds: $RALPH_SESSION_REFUSAL"
-    receipt_note "no session was spawned for this iteration: the stream it would have written could not be opened on a channel no other process holds — $RALPH_SESSION_REFUSAL"
+    loop_log "$ticket: no session was spawned — $(session_refused_channel) could not be opened on a channel no other process holds: $RALPH_SESSION_REFUSAL"
+    receipt_note "no session was spawned for this iteration: $(session_refused_channel) could not be opened on a channel no other process holds — $RALPH_SESSION_REFUSAL"
   fi
 
   turns="$(session_stream | session_result_field num_turns)"

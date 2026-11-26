@@ -2129,6 +2129,23 @@ FAKE
   assert_equal "$output" "1"
 }
 
+@test "a re-slice whose prompt another process holds spawns no planner, and says so" {
+  # [111]: the planning session's prompt is made by `session_spawn` beside its
+  # stream, in `$TMPDIR`. Opened by somebody else in the instant it had a name, it
+  # is refused, no planner is spawned, and the gap says which channel and why.
+  use_tickets 07-overlaps-alpha
+  pack_run "proc_channel_preflight
+$(channel_window_held '*.prompt.*')
+rc=0
+failures_reslice 07-overlaps-alpha || rc=\$?
+printf 'rc=%s\\n' \"\$rc\"
+kill \"\$(cat \"\$RALPH_SHIM_STATE/holder.pid\")\" 2>/dev/null || true"
+  assert_file_exists "$SHIM_STATE/holder.ready"
+  assert_output_contains "rc=1"
+  assert_output_contains "07-overlaps-alpha: the re-slice session was never spawned — the prompt it would have read could not be opened on a channel no other process holds: it was held by process"
+  assert_equal "$(claude_call_count)" "0"
+}
+
 @test "a plan that splits nothing is not a split" {
   use_tickets 07-overlaps-alpha
   set_config SOFT_LIMIT_TOKENS 5000
@@ -2844,10 +2861,13 @@ FAKE
   refute_output_contains "issues/01-alpha.md"
 
   # Scoped to the tickets, and the rest of `.scratch/` is not this ticket's to
-  # keep: what an unfiltered `git add` stages there — the lock, the prompt, a
-  # session stream of any size — is [19]'s `.gitignore` to provision. Pinned so
-  # that the day it is provisioned, this line says what changed.
-  assert_output_contains ".session."
+  # keep: what an unfiltered `git add` stages there — the lock — is [19]'s
+  # `.gitignore` to provision. Pinned so that the day it is provisioned, this line
+  # says what changed. The session's prompt and stream were staged here too until
+  # [97] and [111] made both nameless: nothing of a session is left to stage, and
+  # this half of the pin says that.
+  assert_output_contains ".run.lock/"
+  refute_output_contains ".session."
 }
 
 @test "a planning session that edits the tracker has its whole plan refused" {

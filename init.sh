@@ -697,8 +697,8 @@ init_dirs() {
 
   # The feature's own directory, whatever the backend: `loop_preflight` refuses
   # to start on a project that has not got it, and what lives in it — the
-  # journal, the run lock, the session streams, the spec, a remote backend's
-  # sidecar — is the run's bookkeeping and not the tracker's storage.
+  # journal, the run lock, the spec, a remote backend's sidecar — is the run's
+  # bookkeeping and not the tracker's storage.
   [ -n "$feature" ] || return 0
   mkdir -p "$INIT_TARGET/.scratch/$feature" ||
     init__die "cannot create .scratch/$feature"
@@ -778,8 +778,13 @@ INIT_GITIGNORE_CLOSE='# ── end ralph pack ──'
 # session that runs `git add -A` leaves `.run.lock/pid`, the stream and the prompt
 # **staged in the project's index**, ready to leave with the next human commit.
 # The tracker protection of [21] unstages `issues/` and cannot do more, because
-# the stream is written *during* the window it watches. These rules are the only
+# the lock is written *during* the window it watches. These rules are the only
 # mechanism that closes that, and this is the only component that can write them.
+#
+# The stream and the prompt left the block with [111]: since [97] and [111] each
+# is made in `.scratch/<feature>/` and unlinked by the loop before a byte is in it,
+# so neither is a file a `git add -A` can find, and the line that ignored the
+# stream matched nothing the loop still writes there.
 #
 # **What it costs, said rather than deduced ([24]).** What `.gitignore` covers is
 # invisible to the scope-guard and to the rollback. Since [24] the subtraction is
@@ -808,12 +813,12 @@ init_gitignore_block() {
 $INIT_GITIGNORE_OPEN
 #
 # Run bookkeeping. Not hygiene: \`gate_tree_snapshot\` writes a blob for every
-# untracked, unignored file twice per iteration, and a session stream is
-# megabytes. Without these the project's object store grows by hundreds of
-# megabytes a night, and a \`git add -A\` leaves the lock and the stream staged.
+# untracked, unignored file twice per iteration. Without these the project's
+# object store grows every night, and a \`git add -A\` leaves the lock staged. A
+# session's stream and its prompt are not here: each has a name only for the
+# instant the loop takes to open and unlink it.
 .scratch/*/run.log
 .scratch/*/.run.lock/
-.scratch/*/.session.*.jsonl
 # The scheduled successor's output. \`at\` posts a job's output and a machine with
 # no MTA loses it, so the redirection is not optional ([09]).
 .scratch/*/successor.log
