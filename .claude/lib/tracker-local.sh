@@ -960,19 +960,18 @@ tracker_local_session_rule() {
   # `tracker_local__issues_dir`, which is this module's own — so the zone this
   # sentence has to name is derived here rather than composed from a guess.
   feature="${dir%/*}"
-  cat <<RULE
-- Never stage or commit the tickets, which are in \`$dir/\`.
-  The loop takes that path out of the index around every session: a commit taken
-  mid-iteration would freeze the tracker in a state that was never true.
-- Do not change the ticket's status, and do not edit any ticket at all.
-  The loop marks them, after the gate. Both are checked, not just asked: the
-  tickets are snapshotted before this session starts, any ticket that moved is
-  put back from that snapshot, and an iteration that edited one cannot be green.
-- Nothing else under \`$feature/\` is covered by either of those two.
-  The feature spec, this run's log and the session streams are the loop's own
-  working area: nothing takes them out of the index, and nothing puts them back.
-  Leave them alone — no control here would notice.
-RULE
+  printf '%s\n' \
+    '- Never stage or commit the tickets, which are in `'"$dir"'/`.' \
+    '  The loop takes that path out of the index around every session: a commit taken' \
+    '  mid-iteration would freeze the tracker in a state that was never true.' \
+    "- Do not change the ticket's status, and do not edit any ticket at all." \
+    '  The loop marks them, after the gate. Both are checked, not just asked: the' \
+    '  tickets are snapshotted before this session starts, any ticket that moved is' \
+    '  put back from that snapshot, and an iteration that edited one cannot be green.' \
+    '- Nothing else under `'"$feature"'/` is covered by either of those two.' \
+    "  The feature spec, this run's log and the session streams are the loop's own" \
+    '  working area: nothing takes them out of the index, and nothing puts them back.' \
+    '  Leave them alone — no control here would notice.'
 }
 
 # **Three refusals, and they are one answer** ([77]). This backend keeps no local

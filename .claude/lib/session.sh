@@ -49,9 +49,19 @@
 # same opener, written, and its write end closed before the session exists:
 # `claude` reads the other end on its stdin. A caller has no path to pass any more,
 # which is what makes this hold for every caller rather than for the ones that
-# remember. What it does not cover is the text on its way here — a prompt rendered
-# through `cat <<X` was a named file of `/var/tmp` for an instant before it reached
-# this one, and that is [114]'s.
+# remember.
+#
+# **Nor has the text a name on its way here** ([114]). Every prompt used to be
+# rendered through `cat <<X`, and bash 3.2 makes a heredoc a named file of
+# `/var/tmp/sh-thd-*` between its creation and its reading ([98], [108]): a
+# process of this user that rewrote what it found there handed both of the retro's
+# prompts to its judge as lines of `x` (measured at the triage of [112],
+# `sondes/triage-112/q2`). So every function that renders a prompt prints it, one
+# `printf '%s\n'` argument per line — prose in single quotes, where nothing is run
+# — and what it calls through `$( )` reaches it through a pipe. `test/gate.bats`
+# derives those functions from the first argument of every call to this one and
+# refuses a heredoc in any of them. What a render reads to fill itself — the ticket
+# in the tracker, the receipt — is a source and not the render ([111]).
 #
 # **The stream has no name** ([97]). It is the one object four tiers draw an
 # answer from — a lens's verdict, the value gate's verdict and the hole it names,

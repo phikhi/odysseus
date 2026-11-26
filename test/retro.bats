@@ -1286,21 +1286,22 @@ MKTEMP
   # back as the next index, and the next lesson written twice — and the lessons
   # block of the next delivery's prompt arriving as `x`. Both are `printf` now.
   #
-  # The markers are anchored at the **start** of a heredoc (`=` in `heredoc_spy`):
-  # the `cat <<PROMPT` that wraps a delivery's prompt carries the lessons block
-  # too, and that heredoc is [111]'s. What this asks is that no heredoc *is* one of
-  # the two renders.
+  # The markers are bare since [114]: no heredoc of this run carries either block
+  # any more, not even the prompt that wraps the lessons — until then the
+  # `cat <<PROMPT` of a delivery carried it line for line, and the markers were
+  # anchored at the start of a heredoc (`=`) so as not to catch it.
   use_tickets 01-alpha 02-beta
   retro_on
   retro_answer "RALPH-RETRO-LESSON: read the suite before the ticket"
-  heredoc_spy 60 "=# LEARNINGS" "=## Lessons earlier iterations left"
+  heredoc_spy 60 '+{"type":"system","subtype":"init"' "# LEARNINGS" "## Lessons earlier iterations left"
 
   run_loop_own_tmp
   kill -KILL "$PACK_BG_PID" 2>/dev/null || true
 
-  # The paired witness: the spy was looking at the heredocs of this very run.
-  [ -s "$RALPH_TEST_DIR/spy.seen" ] ||
-    fail "the spy opened no heredoc of the run, so it saw nothing for the wrong reason"
+  # The paired witness: the spy read the streams this run's own sessions wrote,
+  # which the fake writes through a heredoc and the spy leaves as they are.
+  [ -s "$RALPH_TEST_DIR/spy.witness" ] ||
+    fail "the spy read none of the streams this run's sessions wrote, so it saw nothing for the wrong reason"
   # Both renders happened, and arrived whole.
   assert_file_contains "$(index_path)" "## Working set"
   assert_file_contains "$(index_path)" "read the suite before the ticket"
@@ -1308,8 +1309,8 @@ MKTEMP
     xargs LC_ALL=C grep -l '## Lessons earlier iterations left' || true"
   [ -n "$output" ] || fail "02-beta's delivery was handed no lessons block, so its render was never asked"
 
-  refute_file_exists "$RALPH_TEST_DIR/spy.=# LEARNINGS"
-  refute_file_exists "$RALPH_TEST_DIR/spy.=## Lessons earlier iterations left"
+  refute_file_exists "$RALPH_TEST_DIR/spy.# LEARNINGS"
+  refute_file_exists "$RALPH_TEST_DIR/spy.## Lessons earlier iterations left"
 }
 
 @test "a LEARNINGS.md nobody else touched is never said to be edited" {

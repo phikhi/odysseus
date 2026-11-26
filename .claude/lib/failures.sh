@@ -1454,53 +1454,52 @@ failures__plan_title() {
 # it is told where the plan goes and that the repository is not it.
 failures__reslice_prompt() {
   local ticket="$1" plan="$2"
-  cat <<PROMPT
-You are re-slicing one ticket of an autonomous delivery loop. A session just ran
-out of context trying to deliver it in one go, which means the slice is too big.
-You have exactly one task: split it into smaller tickets, and stop.
-
-## The ticket that was too big: $ticket
-
-$(tracker_read_ticket "$ticket")
-
-## Where the rest of the context lives
-
-- Domain language and constraints: CONTEXT.md
-- Architecture decisions already taken: docs/adr/
-- Lessons from earlier iterations: LEARNINGS.md
-- Tracker conventions: docs/agents/
-
-## What to write
-
-Write the plan to $plan, and write nothing anywhere else. Do not touch the
-repository and do not touch the tracker: the loop creates the tickets, and
-anything you leave in the working tree is discarded.
-
-One block per new ticket, in this exact shape:
-
---- ticket: <slug> | <title> ---
-**What to build:** what this ticket delivers, in ${LANG_ARTIFACT:-en}.
-
-**Blocked by:** None
-
-**Write-surface:** \`path/one\`, \`path/two\`
-
-**Status:** ready-for-agent
-
-- [ ] one acceptance criterion
-- [ ] another
-
-## Rules
-
-- Two to four tickets. Each one has to be deliverable by a single session that
-  starts from nothing.
-- Every acceptance criterion of the original must be carried by exactly one of
-  them. The split may not drop, weaken or merge any of them.
-- Every write-surface must be inside the original's declared write-surface. A
-  plan that widens it is refused whole.
-- The tickets are ground in the order you write them, so write them in
-  dependency order and leave \`Blocked by:\` as None.
-- If no split preserves the acceptance criteria, write nothing to the file and
-  say why on stdout. A human will pick it up.
-PROMPT
+  printf '%s\n' \
+    'You are re-slicing one ticket of an autonomous delivery loop. A session just ran' \
+    'out of context trying to deliver it in one go, which means the slice is too big.' \
+    'You have exactly one task: split it into smaller tickets, and stop.' \
+    '' \
+    "## The ticket that was too big: $ticket" \
+    '' \
+    "$(tracker_read_ticket "$ticket")" \
+    '' \
+    '## Where the rest of the context lives' \
+    '' \
+    '- Domain language and constraints: CONTEXT.md' \
+    '- Architecture decisions already taken: docs/adr/' \
+    '- Lessons from earlier iterations: LEARNINGS.md' \
+    '- Tracker conventions: docs/agents/' \
+    '' \
+    '## What to write' \
+    '' \
+    "Write the plan to $plan, and write nothing anywhere else. Do not touch the" \
+    'repository and do not touch the tracker: the loop creates the tickets, and' \
+    'anything you leave in the working tree is discarded.' \
+    '' \
+    'One block per new ticket, in this exact shape:' \
+    '' \
+    '--- ticket: <slug> | <title> ---' \
+    "**What to build:** what this ticket delivers, in ${LANG_ARTIFACT:-en}." \
+    '' \
+    '**Blocked by:** None' \
+    '' \
+    '**Write-surface:** `path/one`, `path/two`' \
+    '' \
+    '**Status:** ready-for-agent' \
+    '' \
+    '- [ ] one acceptance criterion' \
+    '- [ ] another' \
+    '' \
+    '## Rules' \
+    '' \
+    '- Two to four tickets. Each one has to be deliverable by a single session that' \
+    '  starts from nothing.' \
+    '- Every acceptance criterion of the original must be carried by exactly one of' \
+    '  them. The split may not drop, weaken or merge any of them.' \
+    "- Every write-surface must be inside the original's declared write-surface. A" \
+    '  plan that widens it is refused whole.' \
+    '- The tickets are ground in the order you write them, so write them in' \
+    '  dependency order and leave `Blocked by:` as None.' \
+    '- If no split preserves the acceptance criteria, write nothing to the file and' \
+    '  say why on stdout. A human will pick it up.'
 }

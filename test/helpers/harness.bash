@@ -2010,6 +2010,28 @@ exec claude "$@"
 SCRIPT
 }
 
+# Every session the fake runs from a script makes twenty heredocs carrying <mark>,
+# to /dev/null, before it does anything else: the witness a test of `heredoc_spy`
+# gives itself when the sessions it scripts make no heredoc of their own — the fake
+# writes a stream through one, a script usually does not ([114]). Twenty because the
+# spy misses a short heredoc now and then, and a witness that can miss is a flaky
+# test. Called after the script is written, and before the spy starts.
+script_claude_heredoc_witness() {
+  local mark="$1" body
+  body="$(cat "$SHIM_STATE/claude.script")"
+  {
+    printf '%s\n' "${body%%$'\n'*}" \
+      'i=0' \
+      'while [ "$i" -lt 20 ]; do' \
+      "  cat >/dev/null <<'SEEN'" \
+      "$mark" \
+      'SEEN' \
+      '  i=$((i + 1))' \
+      'done'
+    printf '%s\n' "${body#*$'\n'}"
+  } >"$SHIM_STATE/claude.script"
+}
+
 stop_input_survivor() {
   kill -KILL "$(cat "$SHIM_STATE/survivor.pid" 2>/dev/null)" 2>/dev/null || true
 }
@@ -2032,12 +2054,15 @@ assert_input_survivor_reached_nothing() {
 # starts with one of the <marker>s is noted under that marker in
 # `$RALPH_TEST_DIR/spy.<marker>` and rewritten in place, every byte that is not a
 # newline turned into an `x`, so a reader that has not got there yet reads that
-# instead. A <marker> that starts with `=` is anchored at the start of the file
-# instead — its first non-blank text — for a block that a larger heredoc also
-# carries and that only a heredoc of its own should be caught for ([112]). Every
-# file it opened is noted in `spy.seen`: the witness that it was looking at the
-# right place at the right time ([80]). It writes `spy.ready` once it is looking,
-# ignores TERM, and stops on its own after <seconds>.
+# instead. A <marker> that starts with `+` is a witness and not a target: a
+# heredoc that carries it is noted in `spy.witness` and left as it is, so a test
+# can show the spy reading the heredocs of the very run it watches without breaking
+# that run ([114] — once the pack's own prompts went through no heredoc, `spy.seen`
+# was only ever fed by whatever else this user ran). A marker anchored at the start
+# of a heredoc (`=`) existed for [112], so as not to catch the delivery's prompt
+# that carried the lessons block, and went with that prompt's heredoc. Every file
+# it opened is noted in `spy.seen`. It writes `spy.ready` once it is looking, ignores TERM, and stops on
+# its own after <seconds>.
 #
 # Bash 3.2 makes every heredoc and every here-string such a file, `P_tmpdir` and
 # not `$TMPDIR` — which is why this watches a directory the harness does not own.
@@ -2067,12 +2092,10 @@ while (time < $end) {
     sysread $fh, $buf, 1 << 20;
     my $hit = 0;
     for my $m (@markers) {
-      if ($m =~ /^=(.*)$/s) {
-        my $lit = $1;
-        next unless $buf =~ /\A\s*\Q$lit\E/;
-      } else {
-        next unless $buf =~ /^\Q$m\E/m;
-      }
+      my $t = $m;
+      my $witness = ($t =~ s/^\+//);
+      next unless $buf =~ /^\Q$t\E/m;
+      if ($witness) { note('spy.witness', "--- $f\n$buf"); next }
       note("spy.$m", "--- $f\n$buf");
       $hit = 1;
     }

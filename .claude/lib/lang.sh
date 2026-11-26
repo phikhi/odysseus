@@ -308,19 +308,17 @@ lang_preflight() {
 # criterion — an AFK session is not talking to anybody.
 lang_session_rules() {
   local artifact="${LANG_ARTIFACT:-en}"
-  cat <<RULES
-- Durable prose you write — documentation, comments, anything a human reads
-  later — is in $artifact. Code is not prose: identifiers, keywords and APIs
-  stay as they are, and so does a foreign term you are quoting. When you edit a
-  file that already exists, match the language that file is written in rather
-  than $artifact.
-RULES
+  printf '%s\n' \
+    '- Durable prose you write — documentation, comments, anything a human reads' \
+    "  later — is in $artifact. Code is not prose: identifiers, keywords and APIs" \
+    '  stay as they are, and so does a foreign term you are quoting. When you edit a' \
+    '  file that already exists, match the language that file is written in rather' \
+    "  than $artifact."
   lang_enabled || return 0
-  cat <<RULES
-  This one is checked and not only asked: every prose file this iteration wrote
-  is read back afterwards, and one whose dominant language is not the expected
-  one makes the iteration red.
-RULES
+  printf '%s\n' \
+    '  This one is checked and not only asked: every prose file this iteration wrote' \
+    '  is read back afterwards, and one whose dominant language is not the expected' \
+    '  one makes the iteration red.'
 }
 
 # ── the gate branch ──────────────────────────────────────────────────────────

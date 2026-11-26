@@ -396,29 +396,28 @@ capability__inventory_line() {
 
 capability_prompt() {
   local token="$1"
-  cat <<PROMPT
-- A **capability** this iteration needed and this project does not have — a
-  review lens, an agent, a skill, a slash command — is *named* here and never
-  built. This loop cannot create one: the paths a fresh session reads are sealed
-  against every write-surface, so what you name becomes a ticket a human decides
-  on, and nothing else.
-
-    $token-$CAPABILITY_TAG: <lens|agent|skill|command> <one-word-name>
-    $token-$CAPABILITY_WHY_TAG: what went unreviewed for want of it, in one line
-
-  The name is one lowercase word (letters, digits, dashes). Name something that
-  is already in the list below to ask for it to be **extended**; the cheapest
-  true answer is a lens whose brief grows by a sentence, then a skill that
-  already exists, and only then something new.
-
-$(capability__inventory_line lens)
-$(capability__inventory_line skill)
-$(capability__inventory_line agent)
-$(capability__inventory_line command)
-
-  At most one, and saying nothing is the normal answer. A capability named every
-  night is a sink nobody empties.
-PROMPT
+  printf '%s\n' \
+    '- A **capability** this iteration needed and this project does not have — a' \
+    '  review lens, an agent, a skill, a slash command — is *named* here and never' \
+    '  built. This loop cannot create one: the paths a fresh session reads are sealed' \
+    '  against every write-surface, so what you name becomes a ticket a human decides' \
+    '  on, and nothing else.' \
+    '' \
+    "    $token-$CAPABILITY_TAG: <lens|agent|skill|command> <one-word-name>" \
+    "    $token-$CAPABILITY_WHY_TAG: what went unreviewed for want of it, in one line" \
+    '' \
+    '  The name is one lowercase word (letters, digits, dashes). Name something that' \
+    '  is already in the list below to ask for it to be **extended**; the cheapest' \
+    '  true answer is a lens whose brief grows by a sentence, then a skill that' \
+    '  already exists, and only then something new.' \
+    '' \
+    "$(capability__inventory_line lens)" \
+    "$(capability__inventory_line skill)" \
+    "$(capability__inventory_line agent)" \
+    "$(capability__inventory_line command)" \
+    '' \
+    '  At most one, and saying nothing is the normal answer. A capability named every' \
+    '  night is a sink nobody empties.'
 }
 
 # ── reading the answer ───────────────────────────────────────────────────────

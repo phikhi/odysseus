@@ -3587,12 +3587,11 @@ gate_write_surface() {
 # installer ([86]) — retyping it into every prompt would be the third rewriting
 # of a list that already has one writer.
 gate_session_rule() {
-  cat <<RULE
-- Stay inside the ticket's declared write-surface: its \`$GATE_SURFACE_FIELD:\`
-  field, which is the one the scope-guard reads to judge this session. There is
-  no second list on this side — what is in scope is what that ticket says, and
-  what this session writes outside it is rolled back.
-RULE
+  printf '%s\n' \
+    '- Stay inside the ticket'"'"'s declared write-surface: its `'"$GATE_SURFACE_FIELD"':`' \
+    '  field, which is the one the scope-guard reads to judge this session. There is' \
+    '  no second list on this side — what is in scope is what that ticket says, and' \
+    '  what this session writes outside it is rolled back.'
 }
 
 # Whether a path is covered by a surface. A pattern also covers what is under
