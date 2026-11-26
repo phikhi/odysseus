@@ -957,6 +957,50 @@ FAKE
   assert_index_survivor_bought_nothing "$said"
 }
 
+@test "the canary: a process the session left behind reaches nothing a later session is handed to read" {
+  # [111]. Measured at its triage, on the code before it, with this very survivor
+  # (`sondes/triage-111/q1`, `sondes/ticket-97/q1`): what it kept adding reached the
+  # retro's judge, the next delivery and the value gate's judge, and the value
+  # gate's transcripts reached the document under "this loop ran them, no model
+  # did" — and the run's copy of the user flow, rewritten after its seal was
+  # checked and before the judge's prompt was built, reached the judge without a
+  # word. Every prompt is handed to `session_spawn` as text now, and served on a
+  # channel nobody else holds; the transcripts are read once from one; the flow is
+  # read once, and the seal answers for what was read.
+  use_tickets 01-alpha 02-beta
+  set_config RETRO on
+  retro_answer "RALPH-RETRO-LESSON: read the suite before the ticket" \
+    "RALPH-RETRO-WHY: the suite says what the ticket assumes"
+  # Commands of the project that write, or a survivor that waits for content has
+  # nothing to wait for.
+  printf 'server listening on :8080\nGET / 200\n' >"$SHIM_STATE/stub-run.out"
+  printf 'screenshot taken: home.png\n' >"$SHIM_STATE/stub-visual.out"
+  script_input_survivor
+
+  run_loop_own_tmp
+  local said="$output" rc="$status"
+  stop_input_survivor
+
+  # The survivor was alive where both judges work, and after the flow was read —
+  # it rewrote the copy then, which is a file that still has a name ([80]).
+  assert_file_contains "$SHIM_STATE/survivor.saw" "retro"
+  assert_file_contains "$SHIM_STATE/survivor.saw" "playthrough"
+  assert_file_contains "$SHIM_STATE/survivor.forged" "FORGED-111-SPEC"
+
+  [ "$rc" = 0 ] || fail "the run ended $rc: $said"
+  assert_equal "$(ticket_status 01-alpha)" "resolved"
+  assert_equal "$(ticket_status 02-beta)" "resolved"
+  assert_input_survivor_reached_nothing
+  # And what each judge was handed is still what this loop meant it to read: the
+  # transcripts reached the value gate's judge and the document, and the flow the
+  # judge replayed is the one the run started with.
+  run playthrough_call_stdin 1
+  assert_output_contains "server listening on :8080"
+  assert_output_contains "screenshot taken: home.png"
+  assert_output_contains "--- spec begins ---"
+  assert_file_contains "$(playthrough_file)" "server listening on :8080"
+}
+
 # ── the known hole, waiting for its ticket ───────────────────────────────────
 
 # Four tickets nothing will deliver, and a survivor the first session leaves behind

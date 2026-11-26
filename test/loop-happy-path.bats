@@ -1204,7 +1204,7 @@ RM
   # this pack makes its files.
   use_tickets 01-alpha 02-beta
   set_config STERILE_K 1
-  script_window_holder "$FEATURE_DIR/.session.*.jsonl.*"
+  script_window_holder "$FEATURE_DIR/.session.*.jsonl.??????"
 
   run_loop_own_tmp
   local said="$output" code="$status"
@@ -1218,6 +1218,35 @@ RM
   esac
   window_holder_named "$said" ||
     fail "the refusal does not name a process the holder started ($(tr '\n' ' ' <"$SHIM_STATE/window.held")): $said"
+  assert_ticket_status 01-alpha resolved
+  run ticket_status 02-beta
+  refute_output_contains "resolved"
+}
+
+@test "a delivery whose prompt another process holds spawns no session, and the run says who" {
+  # [111]. The prompt is the other channel `session_spawn` makes, and the first: a
+  # process the first session left behind opened it in the instant it had a name,
+  # and could have put its own line in front of the next session. Never spawned,
+  # a failed attempt, and said with the pid.
+  use_tickets 01-alpha 02-beta
+  set_config STERILE_K 1
+  script_window_holder "$FEATURE_DIR/.session.*.jsonl.prompt.*"
+
+  run_loop_own_tmp
+  local said="$output" code="$status"
+  window_holders_stop
+
+  assert_file_exists "$SHIM_STATE/window.held"
+  [ "$code" = 4 ] || fail "the run ended $code: $said"
+  case "$said" in
+    *"02-beta: no session was spawned — the prompt it would have read could not be opened on a channel no other process holds"*) ;;
+    *) fail "the run does not say the second session was never spawned: $said" ;;
+  esac
+  window_holder_named "$said" ||
+    fail "the refusal does not name a process the holder started ($(tr '\n' ' ' <"$SHIM_STATE/window.held")): $said"
+  # And no session was ever handed the second ticket.
+  run bash -c "grep -l '## Ticket: 02-beta' '$SHIM_STATE'/claude.calls/*/stdin || true"
+  assert_equal "$output" ""
   assert_ticket_status 01-alpha resolved
   run ticket_status 02-beta
   refute_output_contains "resolved"

@@ -1191,7 +1191,7 @@ failures_make_durable() {
 failures_reslice() {
   local ticket="$1"
   local plan out base head seen tracker_pin mark frontier_mark prev_soft prev_timeout
-  local moved rc=0
+  local moved prompt rc=0
   local headers lines start end header slug title body surface children='' child
   local total incomplete=''
 
@@ -1233,10 +1233,13 @@ failures_reslice() {
   prev_soft="${RALPH_SOFT_LIMIT_HIT:-0}"
   prev_timeout="${RALPH_SESSION_TIMEOUT:-}"
 
-  failures__reslice_prompt "$ticket" "$plan" >"$plan.prompt"
-  session_spawn "$plan.prompt" "$out" || rc=$?
+  # Handed over as text, and made nameless by `session_spawn` ([111]): it was
+  # `$plan.prompt` until then, a name beside the plan's in `$TMPDIR` for as long
+  # as it took the planning session to start.
+  prompt="$(failures__reslice_prompt "$ticket" "$plan")"
+  session_spawn "$prompt" "$out" || rc=$?
   if [ -n "${RALPH_SESSION_REFUSAL:-}" ]; then
-    failures__gap "$ticket: the re-slice session was never spawned — its stream could not be opened on a channel no other process holds: $RALPH_SESSION_REFUSAL"
+    failures__gap "$ticket: the re-slice session was never spawned — $(session_refused_channel) could not be opened on a channel no other process holds: $RALPH_SESSION_REFUSAL"
   fi
   if [ "${RALPH_SOFT_LIMIT_HIT:-0}" = 1 ]; then
     rc=1
@@ -1283,17 +1286,17 @@ failures_reslice() {
   # cannot be redone afterwards, so the rest of what it produced is not worth
   # reading — whether it edited a ticket or created one.
   if ! failures_protect_tracker "$ticket" "$tracker_pin" "$mark"; then
-    rm -f "$plan" "$plan.prompt"
+    rm -f "$plan"
     return 1
   fi
   if ! failures_quarantine_strays "$ticket" "$seen" "$mark"; then
-    rm -f "$plan" "$plan.prompt"
+    rm -f "$plan"
     return 1
   fi
 
   if [ "$rc" != 0 ] || [ ! -s "$plan" ]; then
     failures__gap "$ticket: no re-slice plan came back"
-    rm -f "$plan" "$plan.prompt"
+    rm -f "$plan"
     return 1
   fi
 
@@ -1301,7 +1304,7 @@ failures_reslice() {
   total="$(printf '%s' "$headers" | grep -c . || true)"
   if [ "${total:-0}" -lt 2 ]; then
     failures__gap "$ticket: the plan does not split anything ($total ticket(s))"
-    rm -f "$plan" "$plan.prompt"
+    rm -f "$plan"
     return 1
   fi
 
@@ -1312,7 +1315,7 @@ failures_reslice() {
   # than none, and nothing here can be undone by a rollback — the tracker is
   # deliberately outside its reach.
   if ! failures__plan_is_sound "$ticket" "$plan" "$surface" "$lines" "$end"; then
-    rm -f "$plan" "$plan.prompt"
+    rm -f "$plan"
     return 1
   fi
 
@@ -1334,7 +1337,7 @@ failures_reslice() {
       "$ticket" | tracker_append_note "$child" || true
     children="$children $child"
   done
-  rm -f "$plan" "$plan.prompt"
+  rm -f "$plan"
 
   children="${children# }"
   if [ -z "$children" ]; then

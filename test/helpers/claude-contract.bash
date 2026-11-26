@@ -104,7 +104,9 @@ contract__spawn() {
         # The run resolves its lister of open files before any session ([103]);
         # without it every channel is refused, the one of the stream first ([97]).
         proc_channel_preflight || exit 1
-        session_spawn "$prompt" "$out" "$@"
+        # The prompt is handed to the spawn as text, which makes the file it is
+        # read through for itself ([111]); the file here belongs to the test.
+        session_spawn "$(cat "$prompt")" "$out" "$@"
         rc=$?
         # The stream has no name while the session writes it, and lives in this
         # shell afterwards: written out here, for the assertions below to read.

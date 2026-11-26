@@ -34,8 +34,24 @@
 # the trust boundary exists: `.scratch/` is writable by the very session being
 # judged, and a signal a session can forge is not a signal.
 #
-# One prompt, one stream, from a file rather than a pipe: a pipeline would run
-# this in a subshell and RALPH_SOFT_LIMIT_HIT would die with it.
+# One prompt, one stream, on files rather than pipes: a pipeline would run this in
+# a subshell and RALPH_SOFT_LIMIT_HIT would die with it.
+#
+# **The prompt has no name either** ([111]). It is what the session is asked — for
+# a judge, which lens this is, what question to answer and what to end on; for a
+# delivery, which ticket and under which rules — and it used to be a file every
+# caller wrote by `>` and handed over by path, a moment before `claude` opened it.
+# A process a delivery session left behind that appended its own line to it, for
+# as long as its mark was missing, put that line in front of the retro's judge, the
+# value gate's and the next delivery's (measured, `sondes/ticket-97/q1` and
+# `sondes/triage-111/q1`). So a caller hands this file the *text*, and the file is
+# made here beside the stream's place, opened twice, unlinked and served by the
+# same opener, written, and its write end closed before the session exists:
+# `claude` reads the other end on its stdin. A caller has no path to pass any more,
+# which is what makes this hold for every caller rather than for the ones that
+# remember. What it does not cover is the text on its way here — a prompt rendered
+# through `cat <<X` was a named file of `/var/tmp` for an instant before it reached
+# this one, and that is [114]'s.
 #
 # **The stream has no name** ([97]). It is the one object four tiers draw an
 # answer from — a lens's verdict, the value gate's verdict and the hole it names,
@@ -57,10 +73,11 @@
 # confiance.md`).
 #
 # A channel that cannot be served is **refused, and no session is spawned**: the
-# reason is in RALPH_SESSION_REFUSAL, beside the two other answers, and every
-# caller says it where it says things — a lens is red, a delivery is a failed
-# attempt, a retro distils nothing, the value gate judges nothing. A retry would
-# only hand the next file to the process that won the window ([103]).
+# reason is in RALPH_SESSION_REFUSAL and which of the two it was in
+# RALPH_SESSION_REFUSED, beside the two other answers, and every caller says it
+# where it says things — a lens is red, a delivery is a failed attempt, a retro
+# distils nothing, the value gate judges nothing, a re-slice is a gap. A retry
+# would only hand the next file to the process that won the window ([103]).
 #
 # It lives in a lib rather than in the loop because three callers need it — the
 # loop's delivery iteration, the failure policy's re-slice and a review lens
@@ -74,24 +91,48 @@
 # retype the invocation. A second copy of these flags would be a second thing to
 # keep in step with reality, and only one of them would be under contract ([20]).
 #
-# The place is a path without its last characters: the file is `mktemp`'s, made
-# from it, so that its name is not one a process could have made first — a fixed
-# name in a directory anybody lists is a name somebody can put a link or a fifo at
-# ([94]). Where it is stays the caller's, so that the names [62] counts stay where
-# it counts them.
+# The place is a path without its last characters: both files are `mktemp`'s, made
+# from it — the stream at `<place>.XXXXXX`, the prompt at `<place>.prompt.XXXXXX` —
+# so that neither name is one a process could have made first: a fixed name in a
+# directory anybody lists is a name somebody can put a link or a fifo at ([94]).
+# Where it is stays the caller's, so that the names [62] counts stay where it
+# counts them.
+#
+# The prompt is the first argument, as text. Written with one trailing newline,
+# which is what a rendering read through `$( )` lost on its way here.
 session_spawn() {
-  local promptfile="$1" place="$2" pid rc=0 reaper='' file=''
+  local prompt="$1" place="$2" pid rc=0 reaper='' file=''
   shift 2
   RALPH_SOFT_LIMIT_HIT=0
   RALPH_SESSION_TIMEOUT=''
   RALPH_SESSION_REFUSAL=''
+  RALPH_SESSION_REFUSED=''
   monitor_forget
+
+  # The prompt first, and its write end gone before anything else is opened: from
+  # the close on, what the session will read is fixed, by this shell or by anything
+  # that would otherwise inherit the descriptor.
+  file="$(mktemp "$place.prompt.XXXXXX" 2>/dev/null)" || file=''
+  if ! proc_channel_open "$SESSION_PROMPT_FD" "$SESSION_PROMPT_BACK" "$file"; then
+    RALPH_SESSION_REFUSED=prompt
+    RALPH_SESSION_REFUSAL="$PROC_CHANNEL_REFUSAL"
+    return 1
+  fi
+  if ! printf '%s\n' "$prompt" >&"$SESSION_PROMPT_FD" 2>/dev/null; then
+    eval "exec $SESSION_PROMPT_FD>&- $SESSION_PROMPT_BACK<&-"
+    RALPH_SESSION_REFUSED=prompt
+    RALPH_SESSION_REFUSAL='it could not be written whole'
+    return 1
+  fi
+  eval "exec $SESSION_PROMPT_FD>&-"
 
   file="$(mktemp "$place.XXXXXX" 2>/dev/null)" || file=''
   # Returned on, and not left to the spawn below to fail: the opener has closed both
   # ends of a refused channel, so the redirection would refuse `claude` too — with a
   # `Bad file descriptor` on the run's output instead of the sentence a caller says.
   if ! proc_channel_open "$SESSION_STREAM_FD" "$SESSION_STREAM_BACK" "$file"; then
+    eval "exec $SESSION_PROMPT_BACK<&-"
+    RALPH_SESSION_REFUSED=stream
     RALPH_SESSION_REFUSAL="$PROC_CHANNEL_REFUSAL"
     return 1
   fi
@@ -131,7 +172,9 @@ session_spawn() {
   #
   # Its stdout is the stream's write end, and this shell lets go of that end the
   # moment the fork is done: from then on the session is the only writer the file
-  # has. The read end stays here, with the monitor.
+  # has. The read end stays here, with the monitor. Its stdin is the prompt's read
+  # end, let go of at the same moment: `claude` holds its own copy, and nothing in
+  # this shell reads it.
   set -m
   DISABLE_AUTO_COMPACT=1 proc_exec_bare claude -p \
     --model "$MODEL" \
@@ -139,10 +182,10 @@ session_spawn() {
     --verbose \
     --dangerously-skip-permissions \
     "$@" \
-    <"$promptfile" >&"$SESSION_STREAM_FD" &
+    <&"$SESSION_PROMPT_BACK" >&"$SESSION_STREAM_FD" &
   pid=$!
   set +m
-  eval "exec $SESSION_STREAM_FD>&-"
+  eval "exec $SESSION_STREAM_FD>&- $SESSION_PROMPT_BACK<&-"
 
   if ! monitor_watch "$SESSION_STREAM_BACK" "$pid" "$SOFT_LIMIT_TOKENS"; then
     case "${MONITOR_STOPPED:-}" in
@@ -179,19 +222,39 @@ session_spawn() {
 # reason every channel of this pack has them ([94]). The read end is 3, where the
 # monitor followed the stream when it still opened it by name. The write end is
 # held by `session_spawn` only between the open and the fork, and it is 7 because
-# 3 and 7 are the only two numbers free in all three shells a session is spawned
+# 3, 6 and 7 are the only numbers free in all three shells a session is spawned
 # from: an iteration (which holds the receipt's 5 and 4 and the answer's 10), a lens
-# branch (which holds those, a prompt's read end on 6 and the gate's notes on 9 and
-# 8, and has closed the prompt's write end on 7 before it asks for a session), and
-# the pilot at the value gate (whose 11 to 254 are the read ends of iterations).
-# The census of every number is above `LOOP_SLOT_FD`, in `loop.sh`.
+# branch (which holds those and the gate's notes on 9 and 8), and the pilot at the
+# value gate (whose 11 to 254 are the read ends of iterations). The census of every
+# number is above `LOOP_SLOT_FD`, in `loop.sh`.
 SESSION_STREAM_FD=7
 SESSION_STREAM_BACK=3
 
-# Why the last `session_spawn` spawned nothing: the channel its stream would have
-# been written on was refused, and this is the clause `proc_channel_open` gave.
-# Empty after a session was spawned.
+# And the two a session's prompt is opened on ([111]), the mechanism [94] gave a
+# lens's prompt, moved here once every session needed it. The write end is 7 too:
+# it is written and closed before the stream's is opened, so the two are never
+# held at once. The read end is 6, held from the open until the fork, and then by
+# `claude` alone, as its stdin.
+SESSION_PROMPT_FD=7
+SESSION_PROMPT_BACK=6
+
+# Why the last `session_spawn` spawned nothing: a channel it would have handed the
+# session was refused, and this is the clause `proc_channel_open` gave. Which one,
+# in the second: `prompt`, the one the session would have read, or `stream`, the
+# one it would have written. Both empty after a session was spawned.
 RALPH_SESSION_REFUSAL=''
+RALPH_SESSION_REFUSED=''
+
+# The refused channel, as the subject of the sentence every caller says it in. One
+# wording for the four callers that say it the same way, so that a reader of a
+# receipt and a reader of the run's output learn which of the two was refused from
+# the same words; a lens says it in its own two sentences.
+session_refused_channel() {
+  case "${RALPH_SESSION_REFUSED:-}" in
+    prompt) printf 'the prompt it would have read\n' ;;
+    *) printf 'the stream it would have written\n' ;;
+  esac
+}
 
 # The stream of the last session this shell spawned, one event per line — the one
 # way there is to read it ([97]). Nothing when no session was spawned, including

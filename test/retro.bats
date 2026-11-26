@@ -1653,7 +1653,7 @@ SCRIPT
   use_tickets 01-alpha
   retro_on
   retro_answer "RALPH-RETRO-LESSON: the suite has to be read before the ticket"
-  script_window_holder 'ralph-retro.*/session.*/retro.jsonl.*'
+  script_window_holder 'ralph-retro.*/session.*/retro.jsonl.??????'
 
   run_loop_own_tmp
   local said="$output"
@@ -1661,10 +1661,63 @@ SCRIPT
 
   assert_file_exists "$SHIM_STATE/window.held"
   assert_success
-  assert_file_contains "$(receipt_path 01-alpha)" "the retro session's stream could not be opened on a channel no other process holds"
+  assert_file_contains "$(receipt_path 01-alpha)" "the retro session was never spawned — the stream it would have written could not be opened on a channel no other process holds"
   window_holder_named "$(cat "$(receipt_path 01-alpha)")" ||
     fail "the receipt does not name a process the holder started ($(tr '\n' ' ' <"$SHIM_STATE/window.held"))"
   if [ -f "$(index_path)" ]; then
     refute_file_contains "$(index_path)" "the suite has to be read before the ticket"
   fi
+}
+
+@test "a retro whose prompt another process holds distils nothing, and the receipt says who" {
+  # [111]: the retro's prompt, on the channel `session_spawn` makes for it.
+  use_tickets 01-alpha
+  retro_on
+  retro_answer "RALPH-RETRO-LESSON: the suite has to be read before the ticket"
+  script_window_holder 'ralph-retro.*/session.*/retro.jsonl.prompt.*'
+
+  run_loop_own_tmp
+  local said="$output"
+  window_holders_stop
+
+  assert_file_exists "$SHIM_STATE/window.held"
+  assert_success
+  assert_file_contains "$(receipt_path 01-alpha)" "the retro session was never spawned — the prompt it would have read could not be opened on a channel no other process holds"
+  window_holder_named "$(cat "$(receipt_path 01-alpha)")" ||
+    fail "the receipt does not name a process the holder started ($(tr '\n' ' ' <"$SHIM_STATE/window.held"))"
+  assert_equal "$(retro_call_count)" "0"
+  if [ -f "$(index_path)" ]; then
+    refute_file_contains "$(index_path)" "the suite has to be read before the ticket"
+  fi
+}
+
+@test "a process the delivery session left behind reaches nothing the retro's judge reads" {
+  # [111], one tier: the retro's prompt — what the judge reads before it proposes,
+  # the index inlined — was `$dir/prompt`, written by `>` and read back a moment
+  # later, and a survivor that added its line for as long as it was missing put it
+  # in front of the judge (measured in delivering [97], `sondes/ticket-97/q1`). Aimed
+  # at every file with something in it under the retro's session directory, so a
+  # name given back is found whatever it is called. The survivor of [112] walks the
+  # whole of `$TMPDIR` by content on every turn, which is too slow for a window of a
+  # tenth of a second: measured, it does not see a named retro prompt reliably, and
+  # this one is the witness.
+  use_tickets 01-alpha 02-beta
+  retro_on
+  retro_answer "RALPH-RETRO-LESSON: read the suite before the ticket" \
+    "RALPH-RETRO-WHY: the suite says what the ticket assumes"
+  script_input_survivor
+
+  run_loop_own_tmp
+  local said="$output" rc="$status"
+  stop_input_survivor
+
+  # Alive where the retro works ([80]).
+  assert_file_contains "$SHIM_STATE/survivor.saw" "retro"
+  [ "$rc" = 0 ] || fail "the run ended $rc: $said"
+  assert_equal "$(retro_call_count)" "2"
+  assert_input_survivor_reached_nothing
+  # And the prompt the judge read is the retro's, the lesson of the first iteration
+  # inlined in the second: a channel that carried nothing would pass the rest.
+  run retro_call_stdin 2
+  assert_output_contains "read the suite before the ticket"
 }

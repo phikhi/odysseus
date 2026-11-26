@@ -1248,7 +1248,7 @@ retro_strand() {
 retro_run() {
   local ticket="$1" outcome="$2" verdicts="${3:-}" rollback="${4:-0}"
   local dir stream findings receipt gist why supersedes adr decision because escalate
-  local capability posture answered=none result
+  local capability posture answered=none result prompt
 
   RALPH_RETRO_QUOTA=''
   RALPH_RETRO_LESSON=''
@@ -1291,7 +1291,13 @@ retro_run() {
   # behind put a lesson of its own into `LEARNINGS.md`, a record under
   # `learning-records/` and a ticket on the human sink.
   stream="$dir/retro.jsonl"
-  retro__prompt "$ticket" "$outcome" "$receipt" >"$dir/prompt" || {
+  # And its prompt, handed over as text and made beside the stream ([111]). It was
+  # `$dir/prompt` until then, written by `>` and read back by `claude` a moment
+  # later: a process the judged session left behind, appending its own line for as
+  # long as it was missing, put that line in front of this judge (measured,
+  # `sondes/ticket-97/q1`) — and what this judge distils is what every later
+  # session of the night is told.
+  prompt="$(retro__prompt "$ticket" "$outcome" "$receipt")" || {
     rm -rf "$dir"
     return 0
   }
@@ -1306,11 +1312,11 @@ retro_run() {
   local saved_model="${MODEL:-}"
   MODEL="${RETRO_MODEL:-$saved_model}"
   # shellcheck disable=SC2046
-  session_spawn "$dir/prompt" "$stream" $(lenses_posture) || true
+  session_spawn "$prompt" "$stream" $(lenses_posture) || true
   MODEL="$saved_model"
 
   if [ -n "${RALPH_SESSION_REFUSAL:-}" ]; then
-    receipt_note "no lesson was distilled from this iteration: the retro session's stream could not be opened on a channel no other process holds — $RALPH_SESSION_REFUSAL"
+    receipt_note "no lesson was distilled from this iteration: the retro session was never spawned — $(session_refused_channel) could not be opened on a channel no other process holds — $RALPH_SESSION_REFUSAL"
     rm -rf "$dir"
     return 0
   fi

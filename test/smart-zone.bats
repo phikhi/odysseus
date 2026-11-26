@@ -350,20 +350,57 @@ FAKE
 @test "the shell that spawned a session holds no end of its stream afterwards" {
   # The write end is this shell's only between the open and the fork — after that
   # the session is the one writer the file has — and the read end goes once the
-  # rest has been read. Asked by writing, never by listing ([96], [101]).
+  # rest has been read. Asked by writing, never by listing ([96], [101]). The same
+  # of the prompt's two ends ([111]): written and closed before the fork, read by
+  # `claude` alone after it.
   fd_forger
-  printf 'a prompt\n' >"$RALPH_TEST_DIR/prompt"
   pack_run "proc_channel_preflight
-session_spawn '$RALPH_TEST_DIR/prompt' '$RALPH_TEST_DIR/stream' >/dev/null
+session_spawn 'a prompt' '$RALPH_TEST_DIR/stream' >/dev/null
 printf 'lines=%s\\n' \"\$(session_stream | grep -c .)\"
 \"\$RALPH_SHIM_STATE/fd-forger\" 'forged into a stream' \"\$RALPH_SHIM_STATE/forger.log\""
   assert_success
   # The session ran and its stream was read, or the rest proves nothing.
   refute_output_contains "lines=0"
   assert_forger_found_nothing "$SHIM_STATE/forger.log" "the shell that spawned the session"
-  # And nothing was left where the stream was made.
+  # And nothing was left where the stream and the prompt were made.
   run bash -c "ls -a '$RALPH_TEST_DIR' | grep '^stream' || true"
   assert_equal "$output" ""
+}
+
+@test "the prompt a session reads is the text it was handed, through no file with a name" {
+  # [111]: the five callers hand `session_spawn` the text, and the file it travels
+  # through is made, opened twice and unlinked here before a byte is in it. What is
+  # asserted is the two halves: the session read exactly the text, and the place
+  # holds no name afterwards — and nobody, during the session, could have found one
+  # (that half is the run-level tests', `test/canary.bats` among them).
+  pack_run "proc_channel_preflight
+session_spawn \"\$(printf 'the first line\\nthe last line')\" '$RALPH_TEST_DIR/stream' >/dev/null
+printf 'refused=[%s]\\n' \"\$RALPH_SESSION_REFUSED\""
+  assert_success
+  assert_output_contains "refused=[]"
+  assert_equal "$(cat "$SHIM_STATE/claude.calls/1/stdin")" "$(printf 'the first line\nthe last line')"
+  run bash -c "ls -a '$RALPH_TEST_DIR' | grep '^stream' || true"
+  assert_equal "$output" ""
+}
+
+@test "a session whose prompt someone else holds is never spawned, and says which channel" {
+  # [103]'s window, at the prompt ([111]): the file has a name from its `mktemp` to
+  # its unlink, and a process that opens it in that instant could put its own line
+  # in front of the session. The channel is refused, and so is the session.
+  pack_run "proc_channel_preflight
+$(channel_window_held '*.prompt.*')
+rc=0
+session_spawn 'a prompt' '$RALPH_TEST_DIR/stream' || rc=\$?
+printf 'rc=%s\\nrefused=%s\\nrefusal=%s\\nsaid=%s\\nlines=%s\\n' \"\$rc\" \"\$RALPH_SESSION_REFUSED\" \"\$RALPH_SESSION_REFUSAL\" \"\$(session_refused_channel)\" \"\$(session_stream | grep -c .)\"
+kill \"\$(cat \"\$RALPH_SHIM_STATE/holder.pid\")\" 2>/dev/null || true"
+  assert_file_exists "$SHIM_STATE/holder.ready"
+  assert_output_contains "rc=1"
+  assert_output_contains "refused=prompt"
+  assert_output_contains "refusal=it was held by process"
+  assert_output_contains "said=the prompt it would have read"
+  assert_output_contains "lines=0"
+  refute_output_contains "Bad file descriptor"
+  assert_equal "$(claude_call_count)" "0"
 }
 
 @test "a session whose stream someone else holds is never spawned, and says who" {
@@ -371,15 +408,17 @@ printf 'lines=%s\\n' \"\$(session_stream | grep -c .)\"
   # unlink, and a process that opens it in that instant keeps it. The channel is
   # refused, and so is the session — a retry would only hand the next file to the
   # same process.
-  printf 'a prompt\n' >"$RALPH_TEST_DIR/prompt"
   pack_run "proc_channel_preflight
-$(channel_window_held)
+$(channel_window_held '*/stream.??????')
 rc=0
-session_spawn '$RALPH_TEST_DIR/prompt' '$RALPH_TEST_DIR/stream' || rc=\$?
-printf 'rc=%s\\nrefusal=%s\\nlines=%s\\n' \"\$rc\" \"\$RALPH_SESSION_REFUSAL\" \"\$(session_stream | grep -c .)\"
+session_spawn 'a prompt' '$RALPH_TEST_DIR/stream' || rc=\$?
+printf 'rc=%s\\nrefused=%s\\nrefusal=%s\\nsaid=%s\\nlines=%s\\n' \"\$rc\" \"\$RALPH_SESSION_REFUSED\" \"\$RALPH_SESSION_REFUSAL\" \"\$(session_refused_channel)\" \"\$(session_stream | grep -c .)\"
 kill \"\$(cat \"\$RALPH_SHIM_STATE/holder.pid\")\" 2>/dev/null || true"
+  assert_file_exists "$SHIM_STATE/holder.ready"
   assert_output_contains "rc=1"
+  assert_output_contains "refused=stream"
   assert_output_contains "refusal=it was held by process"
+  assert_output_contains "said=the stream it would have written"
   assert_output_contains "lines=0"
   refute_output_contains "Bad file descriptor"
   assert_equal "$(claude_call_count)" "0"
@@ -407,13 +446,13 @@ printf "after\n"'
 }
 
 @test "the paired witness: nobody holds the stream, and the session runs" {
-  printf 'a prompt\n' >"$RALPH_TEST_DIR/prompt"
   pack_run "proc_channel_preflight
 rc=0
-session_spawn '$RALPH_TEST_DIR/prompt' '$RALPH_TEST_DIR/stream' || rc=\$?
-printf 'rc=%s\\nrefusal=[%s]\\n' \"\$rc\" \"\$RALPH_SESSION_REFUSAL\""
+session_spawn 'a prompt' '$RALPH_TEST_DIR/stream' || rc=\$?
+printf 'rc=%s\\nrefusal=[%s]\\nrefused=[%s]\\n' \"\$rc\" \"\$RALPH_SESSION_REFUSAL\" \"\$RALPH_SESSION_REFUSED\""
   assert_output_contains "rc=0"
   assert_output_contains "refusal=[]"
+  assert_output_contains "refused=[]"
   assert_equal "$(claude_call_count)" "1"
 }
 
