@@ -1251,3 +1251,84 @@ RM
   run ticket_status 02-beta
   refute_output_contains "resolved"
 }
+
+@test "no prompt a run hands a session is rendered through a heredoc" {
+  # [114]. bash 3.2 makes a heredoc a named file of /var/tmp for an instant, and
+  # every prompt of this run used to be rendered through `cat <<X` — the delivery's
+  # and the rules it inlines, a lens's and its rubric, the retro's and the block of
+  # capabilities, the value gate's. Measured on the code before it with this very
+  # spy (`sondes/ticket-114/q1`): it read the delivery's, both lenses', the
+  # retro's and the value gate's, a rule, a rubric and the capability block. The
+  # markers are the first line of every block this run renders; the re-slice's is
+  # in test/failures.bats, and the blocks no run of the local backend renders —
+  # the brief, the two other tracker rules — are held by the census in
+  # test/gate.bats alone.
+  [ "$(uname -s)" = Darwin ] || skip "this bash may pass a heredoc through a pipe, and there is no named file to watch"
+  local markers m missing='' caught='' said rc
+  {
+    printf '# 01-all\n\n'
+    printf '**What to build:** Every lens, the retro and the value gate.\n\n'
+    printf '**Blocked by:** None\n\n'
+    printf '**Write-surface:** `src/all.txt`\n\n'
+    printf '**Tags:** `visible`, `security`\n\n'
+    printf '**Status:** ready-for-agent\n\n'
+    printf -- '- [ ] The marker file exists.\n'
+  } >"$TRACKER_DIR/01-all.md"
+  set_config RETRO on
+  set_config LENSES "$(config_default LENSES)"
+  markers="$(printf '%s\n' \
+    'You are running one iteration of an autonomous delivery loop. You have exactly' \
+    "- Stay inside the ticket's declared write-surface: its" \
+    '- Durable prose you write — documentation, comments, anything a human reads' \
+    '  This one is checked and not only asked: every prose file this iteration wrote' \
+    '- Never stage or commit the tickets, which are in' \
+    'You are one review lens in an automated delivery gate. Another session has just' \
+    '## How to answer' \
+    '**Standards.** Does this diff follow the conventions this project already keeps?' \
+    '**Spec.** Does this diff deliver what the ticket asked for? Take the acceptance' \
+    '**Fidelity.** This ticket has a visible surface. Is the value it delivers wired' \
+    '**Accessibility.** This ticket has a visible surface. Can it be used without a' \
+    '**Security.** This ticket was tagged' \
+    'You are the retro subagent of an automated delivery loop. One iteration on the' \
+    '- A **capability** this iteration needed and this project does not have — a' \
+    'You are the terminal value gate of an automated delivery loop. Every ticket of' \
+    '## The user flow you are replaying' \
+    '--- spec ends ---' \
+    '    RALPH-PLAYTHROUGH-STEP: <the step, and what happened at it>')"
+  # The witness is the fake's own stream, which it writes through a heredoc: the
+  # spy reading it is the spy reading the heredocs of this very run, and it is
+  # never rewritten.
+  local args=('+{"type":"system","subtype":"init"')
+  while IFS= read -r m; do args+=("$m"); done <<MARKERS
+$markers
+MARKERS
+  heredoc_spy 120 "${args[@]}"
+
+  run_loop_own_tmp
+  said="$output" rc="$status"
+  kill -KILL "$PACK_BG_PID" 2>/dev/null || true
+
+  [ -s "$RALPH_TEST_DIR/spy.witness" ] ||
+    fail "the spy read none of the streams this run's sessions wrote, so it saw nothing for the wrong reason"
+  while IFS= read -r m; do
+    [ ! -e "$RALPH_TEST_DIR/spy.$m" ] || caught="$caught
+$m"
+  done <<MARKERS
+$markers
+MARKERS
+  [ -z "$caught" ] || fail "a prompt of this run went through a heredoc the spy read and rewrote:$caught"
+
+  # And every block a marker names was rendered, and reached a session whole.
+  [ "$rc" = 0 ] || fail "the run ended $rc: $said"
+  assert_equal "$(lenses_that_ran)" "accessibility fidelity security spec standards"
+  assert_equal "$(retro_call_count)" "1"
+  assert_equal "$(playthrough_call_count)" "1"
+  while IFS= read -r m; do
+    LC_ALL=C awk -v m="$m" 'index($0, m) == 1 { found = 1 } END { exit !found }' \
+      "$SHIM_STATE"/claude.calls/*/stdin || missing="$missing
+$m"
+  done <<MARKERS
+$markers
+MARKERS
+  [ -z "$missing" ] || fail "a block no session of this run was handed, so its marker measured nothing:$missing"
+}

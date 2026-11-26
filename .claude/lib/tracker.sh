@@ -620,15 +620,14 @@ tracker_session_rule() {
     printf '%s\n' "$rule"
     return 0
   fi
-  cat <<RULE
-- Do not change the ticket's status, and do not edit any ticket at all.
-  The loop marks them, after the gate. Both are checked, not just asked: the
-  tickets are snapshotted before this session starts, any ticket that moved is
-  put back from that snapshot, and an iteration that edited one cannot be green.
-- What of its tracker the \`${TRACKER_BACKEND:-local}\` backend keeps in this
-  repository, and what staging it would cost, is a sentence it does not answer.
-  Nothing here tells you, so treat the whole of it as somebody else's.
-RULE
+  printf '%s\n' \
+    "- Do not change the ticket's status, and do not edit any ticket at all." \
+    '  The loop marks them, after the gate. Both are checked, not just asked: the' \
+    '  tickets are snapshotted before this session starts, any ticket that moved is' \
+    '  put back from that snapshot, and an iteration that edited one cannot be green.' \
+    '- What of its tracker the `'"${TRACKER_BACKEND:-local}"'` backend keeps in this' \
+    '  repository, and what staging it would cost, is a sentence it does not answer.' \
+    "  Nothing here tells you, so treat the whole of it as somebody else's."
 }
 
 # Read one field of a ticket. Not part of the seven operations, but every

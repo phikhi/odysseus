@@ -1459,21 +1459,20 @@ forge_session_rule() {
   case "$sidecar" in
     "$root"/*) sidecar="${sidecar#"$root"/}" ;;
   esac
-  cat <<RULE
-- Do not change the ticket's status, and do not edit any ticket at all.
-  The loop marks them, after the gate. Both are checked, not just asked: the
-  issues are listed before this session starts, any one that moved is put back
-  over the network from that listing, and an iteration that edited one cannot be
-  green.
-- There is nothing of this tracker in this repository to stage or commit. The
-  tickets of this project are issues of the \`$flavour\` repository named by
-  \`TRACKER_REPO\`, and no tree of this repository holds them.
-- What does live here is \`$sidecar\`, where this backend keeps what only this
-  machine knows about a ticket: who holds a claim and since when, and which
-  request carries its receipt. Nothing takes it out of the index and nothing puts
-  it back — a line appended there is what the next run starts from. Leave it
-  alone; no control here would notice.
-RULE
+  printf '%s\n' \
+    "- Do not change the ticket's status, and do not edit any ticket at all." \
+    '  The loop marks them, after the gate. Both are checked, not just asked: the' \
+    '  issues are listed before this session starts, any one that moved is put back' \
+    '  over the network from that listing, and an iteration that edited one cannot be' \
+    '  green.' \
+    '- There is nothing of this tracker in this repository to stage or commit. The' \
+    '  tickets of this project are issues of the `'"$flavour"'` repository named by' \
+    '  `TRACKER_REPO`, and no tree of this repository holds them.' \
+    '- What does live here is `'"$sidecar"'`, where this backend keeps what only this' \
+    '  machine knows about a ticket: who holds a claim and since when, and which' \
+    '  request carries its receipt. Nothing takes it out of the index and nothing puts' \
+    '  it back — a line appended there is what the next run starts from. Leave it' \
+    '  alone; no control here would notice.'
 }
 
 # ── what a session wrote in this tracker, put back ([73] on [21], [18]) ──────

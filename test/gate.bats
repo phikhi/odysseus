@@ -838,18 +838,21 @@ assets
 vendor'
   ignore_paths 'assets/' 'vendor/'
   script_session_writing vendor/rogue
-  heredoc_spy 120 vendor
+  script_claude_heredoc_witness SPY-WITNESS-108
+  heredoc_spy 120 vendor +SPY-WITNESS-108
 
   run_loop
   local alive=no
   ! kill -0 "$PACK_BG_PID" 2>/dev/null || alive=yes
   kill -KILL "$PACK_BG_PID" 2>/dev/null || true
 
-  # The witness: it was still looking when the run ended, and it found the
-  # heredocs this run still makes — the prose — so it was looking where they are.
+  # The witness: it was still looking when the run ended, and it read heredocs the
+  # session of this very run made, so it was looking where they are. Those are the
+  # session's own since [114]: this run used to make prose heredocs — the prompt and
+  # its rules — and makes none now, so `spy.seen` was only ever fed by whatever else
+  # this user ran (measured, `sondes/ticket-114/q1`).
   assert_equal "$alive" yes
-  [ -s "$RALPH_TEST_DIR/spy.seen" ] ||
-    fail "the spy opened no heredoc during the whole run, so nothing below was measured"
+  assert_file_contains "$RALPH_TEST_DIR/spy.witness" SPY-WITNESS-108
   # Nothing it found held the list, and the gate judged the file.
   refute_file_exists "$RALPH_TEST_DIR/spy.vendor"
   assert_failure 4
@@ -5760,9 +5763,11 @@ $lexed" ;;
 #          a heredoc.
 #   form   a here-string is refused whatever reads it: it is the same file, for
 #          one line. A heredoc is admitted on one reader only, `cat`, which prints
-#          it whole as the prose it is — a prompt for a session or a judge, a
-#          rule, a message, a file the installer writes for a human to read. That
-#          prose is still a named file for an instant and still rewritable, which
+#          it whole as the prose it is — the router's prompt in the human loop, a
+#          ticket body for the human sink, a file the installer writes for a human
+#          to read. The prompt of a session of the AFK loop is not among them since
+#          [114], and the census after this one is what holds that. That prose is
+#          still a named file for an instant and still rewritable, which
 #          `docs/frontiere-de-confiance.md` says with the measure beside it; what
 #          it is not is a value the pack itself parses and decides on. Every other
 #          reader — `done`, `read`, `awk`, a function — parses what it is handed.
@@ -5817,16 +5822,27 @@ pack_heredocs_refused() {
 }
 
 @test "the pack hands a heredoc to nothing but cat, and makes no here-string" {
-  local found refused
+  local found refused raw f
   found="$(pack_heredocs "$RALPH_PACK_ROOT")"
 
-  # The floor, by form: the prose the pack prints through `cat` is still there —
-  # thirty-three sites on the day this was written — so a census that reads none
-  # of it is reading the wrong thing, and its empty refusal list below would be
-  # true for that reason alone ([89]).
-  [ "$(printf '%s\n' "$found" | awk -F'\t' '$3 == "cat"' | grep -c .)" -ge 20 ] ||
-    fail "the census found $(printf '%s\n' "$found" | grep -c .) heredocs, so it is reading the wrong thing:
-$found"
+  # The floor, derived: the census finds every heredoc a plain reading of the same
+  # zone finds — a `<<WORD` on a line that is not a comment — and at least one, so a
+  # census that reads none of it is reading the wrong thing, and its empty refusal
+  # list below would be true for that reason alone ([89]). It was a number until
+  # [114]: thirty-three `cat` sites on the day this was written, a floor of twenty,
+  # and [114] took the prompts out and left seven. A floor typed as a number is one
+  # somebody lowers; two readers of one source that disagree say which is wrong.
+  raw="$(harness_pack_sources "$RALPH_PACK_ROOT" | while IFS= read -r f; do
+    awk -v file="$(basename "$f")" '
+      /^[ \t]*#/ || /<<</ { next }
+      /<<-?[ \t]*["\047]?[A-Za-z_]/ { print file ":" FNR }' "$f"
+  done)"
+  [ -n "$raw" ] && [ "$(printf '%s\n' "$found" | awk -F'\t' '$2 == "heredoc"' | cut -f1)" = "$raw" ] ||
+    fail "the census and a plain reading of the same source do not find the same heredocs, so one of them is reading the wrong thing
+(the census, then the plain reading):
+$found
+--
+$raw"
 
   refused="$(pack_heredocs_refused "$found")"
   [ -z "$refused" ] ||
@@ -5871,6 +5887,264 @@ PLANTED
     heredoc done heredoc read here-string read here-string cat heredoc awk heredoc planted_open)"
   assert_equal "$(printf '%s\n' "$found" | awk -F'\t' '$2 == "heredoc" && $3 == "cat"' | cut -f1)" "$(printf '%s\n' \
     planted.sh:17 planted.sh:21)"
+}
+
+# ── [114] the prompt of a session is rendered through no heredoc ─────────────
+#
+# The census above admits a heredoc read by `cat` as prose, and until [114] the
+# prose it admitted was mostly the prompts: twenty-three `cat <<X` rendered what
+# the five sessions of the AFK loop are handed — a delivery, a re-slice, a lens, a
+# retro, the value gate — and the rules, rubrics and blocks they inline. [111]
+# closed the prompt's file at the spawn; each of those heredocs was still a named
+# file of `/var/tmp` an instant before the text reached it, and the triage of [112]
+# measured a process of this user rewriting the retro's two prompts whole there
+# (`sondes/triage-112/q2`). So this one refuses a heredoc anywhere a prompt is
+# rendered, and finds "anywhere" from the source.
+#
+# The criterion ([85]):
+#
+#   zone   `harness_pack_sources`, read twice: as written, for what only the text
+#          says — a first argument, an assignment, a name built from a variable —
+#          and through [91]'s lexer with its marks, for what the shell runs.
+#   root   whatever produces the first argument of a `session_spawn`, which since
+#          [111] is the prompt's text and nothing else: a `"$(name …)"` written
+#          there, or the `name` of every `"$(name …"` assigned, in the function
+#          that spawns, to the variable written there. A sixth caller enters on
+#          its own. A first argument this cannot trace — a parameter, a variable
+#          nothing in that function assigns from a call — is refused rather than
+#          left out: a census that skips what it cannot read is a guess ([89]).
+#   reach  every function of the pack a root names in its code, and every function
+#          those name, to the end. A name **built** at run time is every function
+#          its pattern matches: `"lenses_rubric_$name"` is the five rubrics,
+#          `tracker_${backend}_${op}` in `tracker__dispatch` is every operation of
+#          every backend. That is wider than what a render calls — two operations
+#          of one backend — and it is the side of the error this census is on
+#          purpose: a heredoc added to a tracker operation is refused here before
+#          anybody has to decide whether a prompt reads it.
+#   form   any heredoc or here-string in a function reached. Not only `cat`: the
+#          census above refuses the others everywhere already, and a prompt is not
+#          a place to start admitting one.
+#
+# What it does not cover, said rather than left: a function that renders a prompt
+# and that the lexer cannot name — a call through `eval` or a string handed to
+# `bash -c` — and what a render reads to fill itself (the ticket, the receipt),
+# which is a source and not the render ([111]).
+
+# The census, one record per line: `root<TAB>file:spawner<TAB>function`, then
+# `reach<TAB>file:function` for each function reached and
+# `heredoc<TAB>file:line<TAB>function` for each heredoc in one, and
+# `?<TAB>file:spawner` for a spawn whose first argument this cannot trace.
+pack_prompt_renderers() {
+  local root="$1" f name raw="$RALPH_TEST_DIR/render.raw" code="$RALPH_TEST_DIR/render.code"
+  path_scan_lexer
+  cat >"$RALPH_TEST_DIR/render.awk" <<'RENDER'
+FNR == 1 { pass++ }
+/^#@file / { file = substr($0, 8); fn = ""; next }
+{
+  line = $0
+  one = 0
+  if (match(line, /^[a-z_][a-z0-9_]*\(\)/)) {
+    fn = substr(line, 1, RLENGTH - 2)
+    line = substr(line, RLENGTH + 1)
+    one = (line ~ /}[ \t]*$/)
+    if (pass == 2) { defined[fn] = 1; home[fn] = file }
+  } else if (line ~ /^}/) {
+    fn = ""
+    next
+  }
+  if (fn == "") next
+  if (pass == 1) {
+    if (line !~ /^[ \t]*#/) { spawn(line); feed(line); built(line) }
+  } else {
+    code(line)
+  }
+  if (one) fn = ""
+}
+# A call to `session_spawn`, and how its first argument is written: a call
+# (`"$(name …"`) or a variable (`"$name"`). Anything else is untraced.
+function spawn(line,   rest, v) {
+  if (!match(line, /(^|[ \t;&|(!])session_spawn[ \t]+/)) return
+  rest = substr(line, RSTART + RLENGTH)
+  spawns++
+  where[spawns] = file ":" fn
+  spawner[spawns] = fn
+  first[spawns] = ""
+  if (match(rest, /^"\$\([a-z_][a-z0-9_]*/)) {
+    first[spawns] = "call " substr(rest, 4, RLENGTH - 3)
+  } else if (match(rest, /^"?\$\{?[A-Za-z_][A-Za-z0-9_]*/)) {
+    v = substr(rest, RSTART, RLENGTH)
+    sub(/^"?\$\{?/, "", v)
+    first[spawns] = "var " v
+  }
+}
+# Every `NAME="…` of a function, and the names it calls through `$(` on that line.
+function feed(line,   v, rest) {
+  while (match(line, /[A-Za-z_][A-Za-z0-9_]*="/)) {
+    v = substr(line, RSTART, RLENGTH - 2)
+    line = substr(line, RSTART + RLENGTH)
+    rest = line
+    while (match(rest, /\$\([a-z_][a-z0-9_]*/)) {
+      feeds[fn SUBSEP v] = feeds[fn SUBSEP v] " " substr(rest, RSTART + 2, RLENGTH - 2)
+      rest = substr(rest, RSTART + RLENGTH)
+    }
+  }
+}
+# A function name built at run time, as the pattern of every name it can be.
+function built(line,   tok, re, pre) {
+  while (match(line, /[a-z_][a-z0-9_]*(\$\{[A-Za-z_0-9][A-Za-z0-9_]*\}|\$[A-Za-z_][A-Za-z0-9_]*|\$[0-9])([a-z0-9_]|\$\{[A-Za-z_0-9][A-Za-z0-9_]*\}|\$[A-Za-z_][A-Za-z0-9_]*|\$[0-9])*/)) {
+    tok = substr(line, RSTART, RLENGTH)
+    line = substr(line, RSTART + RLENGTH)
+    re = tok
+    gsub(/\$\{[A-Za-z_0-9][A-Za-z0-9_]*\}|\$[A-Za-z_][A-Za-z0-9_]*|\$[0-9]/, "@", re)
+    pre = re
+    sub(/@.*/, "", pre)
+    if (pre !~ /_$/) continue
+    gsub(/@/, "[a-z0-9_]+", re)
+    builts[fn] = builts[fn] " ^" re "$"
+  }
+}
+# The lexed line: every word of it, and every heredoc it opens.
+function code(line,   t, n, w, k) {
+  t = line
+  while (match(t, /<<<?(HEREDOC|HERESTRING):[0-9]+/)) {
+    k = substr(t, RSTART, RLENGTH)
+    t = substr(t, RSTART + RLENGTH)
+    sub(/^[^:]*:/, "", k)
+    heredocs[fn] = heredocs[fn] " " file ":" k
+  }
+  n = split(line, w, /[^A-Za-z0-9_]+/)
+  for (k = 1; k <= n; k++) if (w[k] != "") calls[fn] = calls[fn] " " w[k]
+}
+function visit(f) {
+  if ((f in seen) || !(f in defined)) return
+  seen[f] = 1
+  queue[++tail] = f
+}
+END {
+  for (s = 1; s <= spawns; s++) {
+    split(first[s], fs, " ")
+    names = ""
+    if (fs[1] == "call") names = fs[2]
+    else if (fs[1] == "var") names = feeds[spawner[s] SUBSEP fs[2]]
+    m = split(names, nn, " ")
+    traced = 0
+    for (k = 1; k <= m; k++) {
+      if (!(nn[k] in defined)) continue
+      printf "root\t%s\t%s\n", where[s], nn[k]
+      visit(nn[k])
+      traced = 1
+    }
+    if (!traced) printf "?\t%s\n", where[s]
+  }
+  head = 0
+  while (head < tail) {
+    f = queue[++head]
+    m = split(calls[f], cc, " ")
+    for (k = 1; k <= m; k++) if (cc[k] in defined) visit(cc[k])
+    m = split(builts[f], bb, " ")
+    for (k = 1; k <= m; k++) for (g in defined) if (g ~ bb[k]) visit(g)
+  }
+  for (k = 1; k <= tail; k++) {
+    f = queue[k]
+    printf "reach\t%s:%s\n", home[f], f
+    m = split(heredocs[f], hh, " ")
+    for (j = 1; j <= m; j++) printf "heredoc\t%s\t%s\n", hh[j], f
+  }
+}
+RENDER
+  : >"$raw"
+  : >"$code"
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    name="$(basename "$f")"
+    printf '#@file %s\n' "$name" >>"$raw"
+    cat "$f" >>"$raw"
+    printf '\n' >>"$raw"
+    printf '#@file %s\n' "$name" >>"$code"
+    awk -v marks=1 -f "$RALPH_TEST_DIR/code.awk" "$f" >>"$code"
+  done <<SOURCES
+$(harness_pack_sources "$root")
+SOURCES
+  awk -f "$RALPH_TEST_DIR/render.awk" "$raw" "$code" | LC_ALL=C sort
+}
+
+@test "no function that renders the prompt of a session makes a heredoc" {
+  local found spawns roots untraced refused
+  found="$(pack_prompt_renderers "$RALPH_PACK_ROOT")"
+
+  # The floor, derived twice over: every function that spawns a session — the
+  # census of [97], which reads the lexed code where this one reads the text — has
+  # a root here, and the roots reach the rules, rubrics and blocks they inline. A
+  # census whose roots are wrong reaches nothing, and its empty refusal below
+  # would be true for that reason alone ([89]).
+  spawns="$(pack_code_homes "$RALPH_PACK_ROOT" '(^|[ \t;&|(])session_spawn([ \t]|$)')"
+  roots="$(printf '%s\n' "$found" | awk -F'\t' '$1 == "root" { print $2 }' | LC_ALL=C sort -u)"
+  [ "$(printf '%s\n' "$spawns" | grep -c .)" -ge 4 ] && [ "$roots" = "$spawns" ] ||
+    fail "the functions that spawn a session and the ones this census found a prompt for are not the same (spawns, then roots):
+$spawns
+--
+$roots"
+  untraced="$(printf '%s\n' "$found" | awk -F'\t' '$1 == "?"')"
+  [ -z "$untraced" ] ||
+    fail "a session is spawned on a prompt this census cannot trace to what renders it — hand session_spawn \"\$(render …)\", or a variable the spawning function assigns from one:
+$untraced"
+  printf '%s\n' "$found" | awk -F'\t' '$1 == "reach"' | grep -q ':lenses_rubric_standards$' ||
+    fail "the census never reached a rubric, which a lens's prompt inlines by a name built at run time:
+$found"
+
+  refused="$(printf '%s\n' "$found" | awk -F'\t' '$1 == "heredoc" { print $2 "\t" $3 }')"
+  [ -z "$refused" ] ||
+    fail "a function that renders the prompt of a session makes a heredoc, which bash 3.2 makes a named file of /var/tmp for an instant — print it with printf, one argument per line (as file:line, function):
+$refused"
+}
+
+@test "the prompt census follows a render into what it calls, and nowhere else" {
+  local found
+  mkdir -p "$RALPH_TEST_DIR/planted/.claude/lib"
+  cat >"$RALPH_TEST_DIR/planted/.claude/lib/planted.sh" <<'PLANTED'
+planted_spawn() {
+  local prompt
+  prompt="$(planted_render "$1")"
+  session_spawn "$prompt" "$2"
+}
+planted_direct() {
+  session_spawn "$(planted_other)" "$1"
+}
+planted_passed() {
+  session_spawn "$1" "$2"
+}
+planted_render() {
+  local which="$1"
+  printf '%s\n' "$(planted_rule)" "$("planted_part_$which")"
+}
+planted_rule() { cat <<RULE
+a rule
+RULE
+}
+planted_part_one() {
+  cat <<'PART'
+a part
+PART
+}
+planted_other() {
+  tr a b <<<"x"
+}
+planted_elsewhere() {
+  cat <<PROSE
+prose no prompt reads
+PROSE
+}
+session_spawn() { :; }
+PLANTED
+  found="$(pack_prompt_renderers "$RALPH_TEST_DIR/planted")"
+  assert_equal "$(printf '%s\n' "$found" | awk -F'\t' '$1 == "root" { print $3 }')" "$(printf '%s\n' \
+    planted_other planted_render)"
+  assert_equal "$(printf '%s\n' "$found" | awk -F'\t' '$1 == "?" { print $2 }')" "planted.sh:planted_passed"
+  assert_equal "$(printf '%s\n' "$found" | awk -F'\t' '$1 == "heredoc" { print $2 "\t" $3 }')" "$(printf '%s\t%s\n' \
+    planted.sh:16 planted_rule planted.sh:21 planted_part_one planted.sh:26 planted_other)"
+  ! printf '%s\n' "$found" | grep -q 'planted_elsewhere' ||
+    fail "the census reached a function no render calls:
+$found"
 }
 
 @test "the shell that carries every verdict is one of the names the run pins" {

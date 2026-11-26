@@ -2044,13 +2044,13 @@ mutation "17 the session is told nothing about the language" "$LANGLIB" \
   test/lang.bats "prompt carries LANG_ARTIFACT"
 
 mutation "17 the loop stops asking for the rule" "$LOOP" \
-  's/^\$\(lang_session_rules\)\n//m' \
+  's/^    "\$\(lang_session_rules\)" \\\n//m' \
   test/lang.bats "prompt carries LANG_ARTIFACT"
 
 # It says "checked" only where it is. A prompt that claims a guarantee nothing
 # keeps is the exact confusion this ticket was opened to remove.
 mutation "17 the prompt claims the rule is checked with the gate off" "$LANGLIB" \
-  's/  lang_enabled \|\| return 0\n  cat <<RULES\n  This one is checked/  cat <<RULES\n  This one is checked/' \
+  's/  lang_enabled \|\| return 0\n  printf \x27%s\\n\x27 \\\n    \x27  This one is checked/  printf \x27%s\\n\x27 \\\n    \x27  This one is checked/' \
   test/lang.bats "prompt carries LANG_ARTIFACT"
 
 # The absence. There is no line to remove, so this one puts the key in — and the
@@ -3014,7 +3014,7 @@ mutation "14 a superseded record does not say what replaced it" "$RETRO" \
 
 # What reaches a prompt, and in what shape.
 mutation "14 the lesson index reaches no session" "$LOOP" \
-  's/^\$\(loop__prompt_lessons\)\n//m' \
+  's/^    "\$\(loop__prompt_lessons\)" \\\n//m' \
   test/retro.bats "reaches the next session"
 
 mutation "14 a lesson line is injected unquoted" "$RETRO" \
@@ -3034,7 +3034,7 @@ mutation "14 an index edited under the run is overwritten in silence" "$RETRO" \
 
 # The channel between two attempts at one ticket ([10] left it open).
 mutation "14 a retried session is told nothing about the attempt before it" "$LOOP" \
-  's/^\$\(loop__prompt_brief "\$ticket"\)\n//m' \
+  's/^    "\$\(loop__prompt_brief "\$ticket"\)" \\\n//m' \
   test/retro.bats "reaches the next attempt"
 
 mutation "14 nothing is kept from a red gate for the next attempt" "$LOOP" \
@@ -3199,7 +3199,7 @@ mutation "15 the capability review never runs" "$RETRO" \
   test/capability.bats "ticket on the human sink"
 
 mutation "15 the subagent is never told it may name one" "$RETRO" \
-  's/^\$\(capability_prompt "\$RETRO_TOKEN"\)$/(nothing)/m' \
+  's/^    "\$\(capability_prompt "\$RETRO_TOKEN"\)" \\$/    \x27(nothing)\x27 \\/m' \
   test/capability.bats "told what already exists"
 
 mutation "15 a retro that only named a capability reads as one that said nothing" "$RETRO" \
@@ -6916,15 +6916,15 @@ mutation "86 the console and the block are two rewritings of one fact" "$INIT" \
 # that keeps its own copy of one: the second is the entry that tells a derivation
 # from a sentence that happens to be right today.
 mutation "88 the loop stops asking for the tracker rule" "$LOOP" \
-  's/^\$\(tracker_session_rule\)\n//m' \
+  's/^    "\$\(tracker_session_rule\)" \\\n//m' \
   test/loop-happy-path.bats "takes out of the index"
 
 mutation "88 the prompt keeps its own copy of the tracker rule" "$LOOP" \
-  's/^\$\(tracker_session_rule\)$/- Never stage or commit the tracker (.scratch\/), which is the loop own state./m' \
+  's/^    "\$\(tracker_session_rule\)" \\$/    \x27- Never stage or commit the tracker (.scratch\/), which is the loop own state.\x27 \\/m' \
   test/loop-happy-path.bats "takes out of the index"
 
 mutation "88 the loop stops asking for the write-surface rule" "$LOOP" \
-  's/^\$\(gate_session_rule\)\n//m' \
+  's/^    "\$\(gate_session_rule\)" \\\n//m' \
   test/loop-happy-path.bats "pointers to the rest"
 
 # The control moving under a sentence that stays put, which is the whole of what
@@ -6937,7 +6937,7 @@ mutation "88 the de-index is wider than the name the prompt gives" "$TRACKER" \
 # And the half [24] asks for: a zone that cannot be closed is named at every
 # turn, so a sentence that stops naming it is the defect and not a tidier prompt.
 mutation "88 the rule stops naming the zone it does not cover" "$TRACKER" \
-  's/- Nothing else under \\`\$feature\/\\` is covered by either of those two\.\n  The feature spec, this run.s log and the session streams are the loop.s own\n  working area: nothing takes them out of the index, and nothing puts them back\.\n  Leave them alone — no control here would notice\.\n//' \
+  's/ \\\n    \x27- Nothing else under \x60\x27"\$feature"\x27\/\x60 is covered by either of those two\.\x27 \\\n.*?\x27  Leave them alone — no control here would notice\.\x27\n/\n/s' \
   test/loop-happy-path.bats "takes out of the index"
 
 # A backend with no sentence of its own is handed no rule at all, where the
@@ -6953,7 +6953,7 @@ mutation "88 the scope-guard reads a field the prompt does not name" "$GATE" \
   test/gate.bats "field the prompt names"
 
 mutation "88 the sentence retypes the field instead of asking for it" "$GATE" \
-  's/\$GATE_SURFACE_FIELD:/Surface:/' \
+  's/\x27"\$GATE_SURFACE_FIELD"\x27:/Surface:/' \
   test/gate.bats "field the prompt names"
 
 # The same operation on the transport where the local backend's sentence would be
@@ -6965,7 +6965,7 @@ mutation "88 a forge stops answering the session rule" "$GITHUB" \
   test/tracker-remote.bats "every operation the dispatcher routes"
 
 mutation "88 the forge rule tells a session the tracker is here to stage" "$FORGE" \
-  's/- There is nothing of this tracker in this repository to stage or commit\. The\n  tickets of this project are issues of the \\`\$flavour\\` repository named by\n  \\`TRACKER_REPO\\`, and no tree of this repository holds them\.\n//' \
+  's/    \x27- There is nothing of this tracker in this repository to stage or commit\. The\x27 \\\n    \x27  tickets of this project are issues of the \x60\x27"\$flavour"\x27\x60 repository named by\x27 \\\n    \x27  \x60TRACKER_REPO\x60, and no tree of this repository holds them\.\x27 \\\n//' \
   test/tracker-remote.bats "names no index to keep out of"
 
 # The layout the sentence names, retyped instead of asked of the one author of
@@ -8356,6 +8356,70 @@ mutation "112 the receipt says LEARNINGS.md was edited whether or not it was" "$
 mutation "112 a publication something wrote into is not said" "$RETRO" \
   's/  if ! retro__tree_is_ours; then\n    retro__log "LEARNINGS.md is not what this run has just written/  if false; then\n    retro__log "LEARNINGS.md is not what this run has just written/' \
   test/retro.bats "written into while it was published"
+
+# ── [114] the prompt of a session is rendered through no heredoc ─────────────
+#
+# A heredoc put back into the render of a prompt, in the shapes the code had before
+# this ticket. The retro's twice: once against the census, which is deterministic,
+# and once against the run under the spy — with a substitution in its body, as the
+# retro's prompt had, which is what keeps the file alive long enough for the spy to
+# read it (a short heredoc is missed now and then, measured on `main` at
+# `sondes/ticket-114/q1`). Then one per way the census reaches a function: a rule
+# the delivery names, a rubric reached by a name built at run time, the tracker's
+# rule reached through the dispatcher's built name, and a block of the value gate
+# in the quoted form [61] had given it.
+mutation "114 the retro's prompt is a heredoc again" "$RETRO" \
+  's/  local ticket="\$1" outcome="\$2" receipt="\$3"\n  printf \x27%s\\n\x27 \\\n    \x27You are the retro subagent of an automated delivery loop\. One iteration on the\x27 \\\n/  local ticket="\$1" outcome="\$2" receipt="\$3"\n  cat <<PROMPT\nYou are the retro subagent of an automated delivery loop. One iteration on the\n\$(tracker_read_ticket "\$ticket" 2>\/dev\/null)\nPROMPT\n  printf \x27%s\\n\x27 \\\n/' \
+  test/gate.bats "renders the prompt of a session makes a heredoc"
+
+mutation "114 the retro's prompt is a heredoc again, in the run" "$RETRO" \
+  's/  local ticket="\$1" outcome="\$2" receipt="\$3"\n  printf \x27%s\\n\x27 \\\n    \x27You are the retro subagent of an automated delivery loop\. One iteration on the\x27 \\\n/  local ticket="\$1" outcome="\$2" receipt="\$3"\n  cat <<PROMPT\nYou are the retro subagent of an automated delivery loop. One iteration on the\n\$(tracker_read_ticket "\$ticket" 2>\/dev\/null)\nPROMPT\n  printf \x27%s\\n\x27 \\\n/' \
+  test/loop-happy-path.bats "no prompt a run hands a session is rendered through a heredoc"
+
+mutation "114 the write-surface rule is a heredoc again" "$GATE" \
+  's/gate_session_rule\(\) \{\n  printf \x27%s\\n\x27 \\\n    \x27- Stay inside the ticket\x27"\x27"\x27s declared write-surface: its \x60\x27"\$GATE_SURFACE_FIELD"\x27:\x60\x27 \\\n/gate_session_rule() {\n  cat <<RULE\n- Stay inside the ticket\x27s declared write-surface: its \\\x60\$GATE_SURFACE_FIELD:\\\x60\nRULE\n  printf \x27%s\\n\x27 \\\n/' \
+  test/gate.bats "renders the prompt of a session makes a heredoc"
+
+mutation "114 a rubric is a heredoc again" "$LENSES_LIB" \
+  's/lenses_rubric_standards\(\) \{\n  printf \x27%s\\n\x27 \\\n    \x27\*\*Standards\.\*\* Does this diff follow the conventions this project already keeps\?\x27 \\\n/lenses_rubric_standards() {\n  cat <<\x27RUBRIC\x27\n**Standards.** Does this diff follow the conventions this project already keeps?\nRUBRIC\n  printf \x27%s\\n\x27 \\\n/' \
+  test/gate.bats "renders the prompt of a session makes a heredoc"
+
+mutation "114 the tracker's rule is a heredoc again" "$TRACKER" \
+  's/  printf \x27%s\\n\x27 \\\n    \x27- Never stage or commit the tickets, which are in \x60\x27"\$dir"\x27\/\x60\.\x27 \\\n/  cat <<RULE\n- Never stage or commit the tickets, which are in \\\x60\$dir\/\\\x60.\nRULE\n  printf \x27%s\\n\x27 \\\n/' \
+  test/gate.bats "renders the prompt of a session makes a heredoc"
+
+mutation "114 the value gate's prompt is a quoted heredoc again" "$PLAYTHROUGH" \
+  's/  printf \x27%s\\n\x27 \\\n    \x27You are the terminal value gate of an automated delivery loop\. Every ticket of\x27 \\\n/  cat <<\x27PROMPT\x27\nYou are the terminal value gate of an automated delivery loop. Every ticket of\nPROMPT\n  printf \x27%s\\n\x27 \\\n/' \
+  test/gate.bats "renders the prompt of a session makes a heredoc"
+
+mutation "114 the re-slice's prompt is a heredoc again" "$FAILURES" \
+  's/  local ticket="\$1" plan="\$2"\n  printf \x27%s\\n\x27 \\\n    \x27You are re-slicing one ticket of an autonomous delivery loop\. A session just ran\x27 \\\n/  local ticket="\$1" plan="\$2"\n  cat <<PROMPT\nYou are re-slicing one ticket of an autonomous delivery loop. A session just ran\n\$(tracker_read_ticket "\$ticket")\nPROMPT\n  printf \x27%s\\n\x27 \\\n/' \
+  test/failures.bats "the re-slice's prompt is rendered through no heredoc"
+
+# The census, taken apart from its side: a name built at run time no longer
+# followed, a first argument it cannot trace let through — and [108]'s census
+# reading one entry point fewer, which its floor of twenty `cat` sites would have
+# taken for a census that reads everything. Taking the floor's comparison out was
+# the first shape of this entry, and came out VACUOUS for the reason a floor
+# exists: it only speaks when the census is broken, so the entry has to break it.
+mutation "114 the prompt census follows no name built at run time" "test/gate.bats" \
+  's/    for \(k = 1; k <= m; k\+\+\) for \(g in defined\) if \(g ~ bb\[k\]\) visit\(g\)\n//' \
+  test/gate.bats "follows a render into what it calls"
+
+mutation "114 the prompt census lets an untraced spawn through" "test/gate.bats" \
+  's/    if \(!traced\) printf "\?\\t%s\\n", where\[s\]\n//' \
+  test/gate.bats "follows a render into what it calls"
+
+mutation "114 the heredoc census skips an entry point and its floor does not see it" "test/gate.bats" \
+  's/    \[ -n "\$f" \] \|\| continue\n    awk -v marks=1 -f "\$RALPH_TEST_DIR\/code\.awk" "\$f" \|\n/    case "\$f" in *init.sh) continue ;; esac\n    awk -v marks=1 -f "\$RALPH_TEST_DIR\/code.awk" "\$f" |\n/' \
+  test/gate.bats "hands a heredoc to nothing but cat"
+
+# And the witness of the spy, which must read a heredoc of the run and leave it as
+# it is: a witness that rewrote the fake's stream would break the very run it
+# vouches for.
+mutation "114 the spy rewrites its witness too" "$HARNESS" \
+  's/      if \(\$witness\) \{ note\(\x27spy\.witness\x27, "--- \$f\\n\$buf"\); next \}/      if (\$witness) { note(\x27spy.witness\x27, "--- \$f\\n\$buf"); }/' \
+  test/loop-happy-path.bats "no prompt a run hands a session is rendered through a heredoc"
 
 # ── the canary ───────────────────────────────────────────────────────────────
 

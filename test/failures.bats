@@ -1892,6 +1892,37 @@ FAKE
   refute_output_contains "plan"
 }
 
+@test "the re-slice's prompt is rendered through no heredoc" {
+  # [114], for the one prompt test/loop-happy-path.bats cannot reach: a re-slice
+  # needs a session that runs out of context. Its prompt used to be a
+  # `cat <<PROMPT`, a named file of /var/tmp for an instant. The sessions here are
+  # scripted and make no heredoc of their own, so each makes twenty that carry a
+  # witness, and the spy reading one is the spy reading this run.
+  [ "$(uname -s)" = Darwin ] || skip "this bash may pass a heredoc through a pipe, and there is no named file to watch"
+  local said rc first='You are re-slicing one ticket of an autonomous delivery loop. A session just ran'
+  use_tickets 07-overlaps-alpha
+  set_config SOFT_LIMIT_TOKENS 5000
+  set_config STERILE_K 5
+  script_reslice_world
+  script_claude_heredoc_witness SPY-WITNESS-114
+  heredoc_spy 120 +SPY-WITNESS-114 "$first"
+
+  run_loop
+  said="$output" rc="$status"
+  kill -KILL "$PACK_BG_PID" 2>/dev/null || true
+
+  assert_file_contains "$RALPH_TEST_DIR/spy.witness" SPY-WITNESS-114
+  refute_file_exists "$RALPH_TEST_DIR/spy.$first"
+  # And the planner was handed it whole, and planned.
+  [ "$rc" = 0 ] || fail "the run ended $rc: $said"
+  case "$said" in
+    *"07-overlaps-alpha: too big -> re-sliced into 08-alpha-half 09-eta-half"*) ;;
+    *) fail "the ticket was not re-sliced, so the planner's prompt was never asked: $said" ;;
+  esac
+  run claude_call_stdin 2
+  assert_equal "$(printf '%s\n' "$output" | head -1)" "$first"
+}
+
 @test "the planning session is fresh, and told where the plan goes" {
   use_tickets 07-overlaps-alpha
   set_config SOFT_LIMIT_TOKENS 5000
