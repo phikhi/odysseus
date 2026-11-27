@@ -67,13 +67,19 @@
 # iteration, so an intermediate attempt has none to read; the channel is opened
 # here instead.
 #
-# It is a directory in `$TMPDIR` under a `mktemp` name the pilot **never exports**
-# — the same secret as the ignore pin ([30]), the tracker register ([40]) and the
-# receipt workspace ([10]) — because `claude` is forked from the shell that holds
-# it. Its writers are subshells of the pilot, and a subshell inherits a variable
-# that was never exported.
+# It is **not a file** ([113]). The briefs of this run are entries in a variable of
+# the pilot, one per ticket, and an iteration inherits them at the fork, like the
+# index below. What an iteration's red branches said goes back to the pilot in its
+# answer ([98]), escaped onto one line, and the pilot keeps it or throws it away
+# on the failure policy's action. Until [113] it was `brief.<id>` in the retro's
+# workspace, a `$TMPDIR` directory under a `mktemp` name the pilot never exports —
+# and a name is not a guard ([80]): a process the first delivery session left
+# behind wrote the brief of a ticket nobody had tried yet, between two sessions,
+# and the prompt of that ticket's first attempt carried it under "What the gate
+# said about the previous attempt at this ticket", run `rc=0` and not one word
+# said (measured, `sondes/triage-113/q1`, P6).
 #
-# The index itself is **not** in that directory, nor in any file of this run
+# The index itself is **not** in that directory either, nor in any file of this run
 # ([112]). The pilot reads `LEARNINGS.md` once, before a session exists, and holds
 # its entries in a variable of its own shell; an iteration is a fork, so it
 # inherits that copy, and every read that reaches a prompt is an expansion of it.
@@ -89,16 +95,14 @@
 #   retro_open                   the run's state directory and the index (pilot)
 #   retro_close                  throw it away
 #   retro_index                  the working set, quoted, for a session's prompt
-#   retro_brief TICKET           what the last attempt at this ticket was told
-#   retro_keep_brief TICKET      keep this iteration's red findings for the next one
-#   retro_drop_brief TICKET      the ticket is finished; forget it
+#   retro_brief TICKET           what the gate said about the last attempt at it, quoted
+#   retro_keep_brief TICKET      this iteration's red findings, for its answer
+#   retro_brief_land TICKET ACTION BRIEF   a brief kept or thrown away (pilot)
 #   retro_wanted OUTCOME VERDICTS ROLLBACK   is this iteration lesson material
 #   retro_run TICKET OUTCOME     the subagent, and everything it writes
 #   retro_land TICKET LESSON     an iteration's lesson, applied and published (pilot)
 #   retro_strand TICKET LESSON   a lesson the pilot will not apply, named (pilot)
 #   retro_guards                 where this module puts an exclusion guard ([81])
-#   retro_hold_state             the census of what the run's seal cannot cover ([83])
-#   retro_state_note             what a session did to it, removed and named
 
 # Where this run's retro state lives, or empty. A shell variable of the *pilot*,
 # inherited by every iteration and never exported. See the header for why the name
@@ -155,12 +159,22 @@ RALPH_RETRO_LESSON=''
 # module does not write the journal, the entry point does.
 RALPH_RETRO_JOURNAL=''
 
-# And the same question for everything else this run puts in that directory, which
-# the pilot's seal cannot reach at all — see the block above `retro_hold_state`.
-# A census and not a copy: `path<TAB>digest`, in the **iteration's** memory, of
-# the files the run's own seal does not already cover.
-RETRO__STATE_HELD=''
-RETRO__STATE_HELD_SET=0
+# The briefs this run carries between two attempts at one ticket ([14], [113]): one
+# `key<TAB>brief` line per ticket, the key being the ticket's id and the brief what
+# its last red gate said, both as `retro__escape` writes them — on one line, so
+# that an entry is a line and a field is a field. Kept escaped, and decoded only by
+# `retro_brief`, on its way into a prompt.
+#
+# A variable of the pilot and never a file, for the reason the index is one: an
+# iteration is a fork, so it carries the copy the pilot held when it was forked,
+# and nothing it does to that copy reaches anybody. Changed by `retro_brief_land`
+# alone, in the pilot, from what an iteration answered.
+RETRO__BRIEFS=''
+
+# What this iteration's red branches said, escaped, for the caller to hand to the
+# pilot in the iteration's answer ([98]), or empty. A variable for the reason
+# `RALPH_RETRO_LESSON` is one.
+RALPH_RETRO_BRIEF=''
 
 # The line a retro session answers on. Same shape as the lens verdict token and for
 # the same reason: read as a tagged single line, so a model that quotes the
@@ -221,7 +235,7 @@ retro__log() {
 retro_open() {
   local dir file text
   RALPH_RETRO_STATE=""
-  RETRO__INDEX='' RETRO__WRITTEN='' RETRO__WRITTEN_SET=0
+  RETRO__INDEX='' RETRO__WRITTEN='' RETRO__WRITTEN_SET=0 RETRO__BRIEFS=''
   dir="$(mktemp -d "${TMPDIR:-/tmp}/ralph-retro.XXXXXX")" || return 1
   RALPH_RETRO_STATE="$dir"
   # The run's baseline, taken before any session of this run exists, and the one
@@ -256,166 +270,45 @@ retro__records_guard() {
   printf '%s/records.guard\n' "$RALPH_RETRO_STATE"
 }
 
-# ── what this run makes after the seal was taken ([83]) ──────────────────────
+# ── what is left at the top of this directory ([113]) ────────────────────────
 #
-# The seal of [81] is a walk of what the pack had written **at the instant the
-# pilot took it**, and it is held in a variable of the pilot — the one store a
-# judged session provably cannot reach. Both halves of that sentence are load
-# bearing, and the second one is what leaves this hole: an iteration is
-# `loop__iterate … &`, a fork, so it inherits the seal and can put nothing back
-# into it. Every object the pack creates from then on is created inside such a
-# fork, and is therefore covered by nothing at all.
+# `$RALPH_RETRO_STATE` is a `mktemp -d` under `$TMPDIR` that the pilot never
+# exports, and that is a convenience and never a guard: `$TMPDIR` enumerates
+# ([40], [80]). What it holds now, and what holds each of them:
 #
-# Measured on 13/09/2026, on a real run, by a session that received no name and
-# globbed `"$TMPDIR"/ralph-retro.*`: there are two of them, and they are the two
-# objects in this pack that exist in order not to believe a session.
+#   `capability.witness`  the baseline of what a fresh `claude` loads ([15]),
+#                         written by the pilot before any session exists and held
+#                         by the seal of [81] — `gate_witness_note` names it when
+#                         it moved
+#   `records.guard`       the guard over the numbering of the records, in the
+#                         census of guards [85] derives, and taken back from an
+#                         owner that is gone by `state_guard_take`
+#   `session.*`           the retro's own session, a directory where its stream
+#                         and its prompt are made and unlinked ([97], [111])
 #
-#   `brief.<id>`       what the gate said about the previous attempt, inlined
-#                      verbatim into the next attempt's prompt ([14]). A session
-#                      wrote the brief of a ticket **it was not working on**;
-#                      the next iteration's prompt carried its text under "What
-#                      the gate said about the previous attempt at this ticket",
-#                      run `rc=0`, both tickets `resolved`, not one word said. It
-#                      is the exact twin of the lesson index, with the same
-#                      mitigation sentence in the prompt, which is exactly what
-#                      [81] sealed the index *because* it is not a guarantee.
-#   `capability.seen`  the counter [15] keeps so that "is this recurrent?" is
-#                      never a question put to a model. A session appended one
-#                      line and the `recurrent` arm opened a proposal on the
-#                      human sink; the paired witness, with nothing else changed,
-#                      said "counted, not proposed: 1/2 sighting(s)".
+# Nothing in it is read by a prompt or decides a proposal any more. The two
+# objects that did — the brief of a retried ticket ([14]) and the counter of what a
+# retro asked for ([15]) — were created inside a `loop__iterate … &`, so after the
+# pilot had taken its seal and inside a fork that can put nothing back into it.
+# [83] held them by the **window** of a session: a census taken by the iteration
+# before its spawn, compared after it. That holds a session, and a session only. A
+# process the first delivery session left behind writes **between** two windows,
+# where the pack wrote too — the brief was kept and the counter appended after the
+# gate — and the next iteration's census took what it wrote for its baseline.
+# Measured at the triage of [113] (`sondes/triage-113/q1`): a brief written for a
+# ticket nobody had tried reached the prompt of its first attempt (P6), and one
+# appended line opened a proposal on the human sink (P7), both at `rc=0` and in
+# silence. So both left this directory for the pilot's memory, the way the index
+# had ([112]), and the census went with its last two objects: there is no window
+# left for it to hold, and a census of a directory whose content decides nothing
+# would be a sentence about nothing.
 #
-# **What holds them is the window and not a name**, because a name is not a guard
-# ([80], and the 10/09 pass in full). Nothing in this pack writes a file at the
-# top of this directory between a session's first token and its last — the prompt
-# is rendered before the spawn, the brief is kept and the counter is appended
-# after the gate — so a file that appears there, or changes there, while a session
-# runs was written by that session. The iteration takes the census of that
-# directory before its session exists, in its own memory, and asks the question
-# afterwards.
-#
-# **It is derived rather than listed**, which is the half [81] got right one
-# directory up and the half this ticket had to repeat: what the iteration answers
-# for is *everything the run's own seal does not already cover*, so a third object
-# put here by a later ticket is held by the line that creates it and by nothing
-# else. The objects the seal does cover are left alone on purpose and their
-# keeper is one line apart, not implied: `gate_witness_note` names any of them
-# that moved. (The lesson index was the third voice here until [112]; it is in
-# no file of this directory any more.)
-#
-# **Removed rather than put back**, and that is a decision with an argument
-# rather than a shortcut. Putting back needs a copy of the content, in memory, of
-# an open-ended set of files this module does not own — and it would buy exactly
-# one thing over removal: stopping a session from *silencing* one of these
-# objects. A session can `rm` either of them outright and could before this
-# ticket, so silencing is a cost that was already there; making one of them *say
-# something* is the cost this closes. What removal costs when it fires is a brief
-# the next attempt does not get — one session rediscovering what its lens said —
-# and a count that starts again, which defers a proposal to a later night.
-#
-# **Is a counter a witness?** — the question [81] left open, answered here rather
-# than assumed. No, and the `grows` mode is the reason and not an accident: a
-# register held to its *length* admits precisely the write this closes, an
-# appended line that no census and no digest can tell from a legitimate one
-# ([80]). What holds a counter is the window it was appended in; its shape holds
-# nothing.
-#
-# **And never above `MAX_PARALLEL=1`**, the same admission [81] wrote for the
-# index and [80] one glob over: with two iterations in flight a sibling writes in
-# this directory legally while this session runs, and removing its brief or its
-# sighting would answer a question nobody asked. Named, never touched, and the
-# row in `docs/frontiere-de-confiance.md` says which of the two a run gets.
-
-# The census this iteration answers for: every regular file at the top of the
-# holder that the run's seal does not already cover, as `path<TAB>digest`.
-# Non-zero when there is no run seal — with no census there is nothing to take a
-# difference against, and this control is off for the same reason and at the same
-# moment as the seal itself, which `loop.sh` says out loud when it cannot take it.
-retro__state_census() {
-  local sealed path digest
-  [ -n "${RALPH_RETRO_STATE:-}" ] || return 1
-  sealed="$(gate_witness_paths)" || return 1
-  proc_lines "$(gate_witness_seal "$RALPH_RETRO_STATE")"
-  for digest in ${PROC_LINES[@]+"${PROC_LINES[@]}"}; do
-    proc_split $'\t' "$digest" path digest
-    [ -n "$path" ] || continue
-    if printf '%s\n' "$sealed" | grep -Fxq -- "$path"; then continue; fi
-    printf '%s\t%s\n' "$path" "$digest"
-  done
-  return 0
-}
-
-# What a census said about one path, or nothing when it did not carry it. The
-# difference between "not what it was" and "was not there at all" is the whole of
-# what the two arms below say to a morning reader.
-retro__state_digest() {
-  local list="$1" want="$2" path digest
-  proc_lines "$list"
-  for digest in ${PROC_LINES[@]+"${PROC_LINES[@]}"}; do
-    proc_split $'\t' "$digest" path digest
-    [ "$path" = "$want" ] || continue
-    printf '%s\n' "$digest"
-    return 0
-  done
-  return 0
-}
-
-# The census, taken in the iteration's own memory before its session exists.
-# Non-zero when this run has no lesson workspace or took no seal, which a caller
-# reads as "there is nothing here to answer for" and not as a failure.
-retro_hold_state() {
-  RETRO__STATE_HELD=''
-  RETRO__STATE_HELD_SET=0
-  [ -n "${RALPH_RETRO_STATE:-}" ] || return 1
-  RETRO__STATE_HELD="$(retro__state_census)" || return 1
-  RETRO__STATE_HELD_SET=1
-  return 0
-}
-
-# What the session did to it, one line per object. Non-zero when it did nothing,
-# which is every ordinary iteration.
-retro_state_note() {
-  local held now path digest was overlap=0 said=1
-  [ "$RETRO__STATE_HELD_SET" = 1 ] || return 1
-  [ -n "${RALPH_RETRO_STATE:-}" ] || return 1
-  now="$(retro__state_census)" || return 1
-  held="$RETRO__STATE_HELD"
-  if concurrency_may_overlap; then overlap=1; fi
-
-  proc_lines "$now"
-  for digest in ${PROC_LINES[@]+"${PROC_LINES[@]}"}; do
-    proc_split $'\t' "$digest" path digest
-    [ -n "$path" ] || continue
-    was="$(retro__state_digest "$held" "$path")"
-    [ "$was" != "$digest" ] || continue
-    said=0
-    if [ "$overlap" = 1 ]; then
-      if [ -z "$was" ]; then
-        printf 'a file appeared in the lesson workspace of this run while the session of this iteration was running (%s), and this run has more than one iteration in flight: it is left as it stands, because a sibling iteration writes in that directory legally ([83])\n' "$path"
-      else
-        printf 'a file this run keeps in its lesson workspace is not the one this iteration was handed (%s), and this run has more than one iteration in flight: it is left as it stands, because a sibling iteration writes in that directory legally ([83])\n' "$path"
-      fi
-      continue
-    fi
-    rm -f "$path" 2>/dev/null || true
-    if [ -z "$was" ]; then
-      printf 'a file appeared in the lesson workspace of this run while the session of this iteration was running (%s), and nothing in this pack writes there while a session runs: it is removed, because what the next prompt of this night is served from and what this run counts come out of that directory ([83])\n' "$path"
-    else
-      printf 'a file this run keeps in its lesson workspace is not the one this iteration was handed (%s), and nothing in this pack rewrites one there while a session runs: it is removed rather than put back, because this run kept no copy of it and a line appended to it is indistinguishable from one this run wrote ([80], [83])\n' "$path"
-    fi
-  done
-
-  proc_lines "$held"
-  for digest in ${PROC_LINES[@]+"${PROC_LINES[@]}"}; do
-    proc_split $'\t' "$digest" path digest
-    [ -n "$path" ] || continue
-    [ -z "$(retro__state_digest "$now" "$path")" ] || continue
-    said=0
-    printf 'a file this run keeps in its lesson workspace is gone (%s), and nothing in this run removed it: this run kept no copy of it, so whatever reads it next is served nothing ([83])\n' "$path"
-  done
-
-  return "$said"
-}
+# **The constraint this leaves, written where the next writer will read it:**
+# nothing here holds an object by default any more. A file the pack puts in this
+# directory tomorrow arrives with its own keeper — the seal, when the pilot writes
+# it before the first session; a guard of the census of [85]; or, best, no file at
+# all — and a file in it that a prompt reads, or that decides anything, is the
+# case this block exists to refuse.
 
 retro_close() {
   [ -n "${RALPH_RETRO_STATE:-}" ] || return 0
@@ -464,16 +357,21 @@ retro__oneline() {
 # the prefix buys is that the quoted block cannot end early and cannot restructure
 # the document around it. What it does not buy is a sentence that addresses the
 # reader, and the trust-boundary table says so under its own name.
+#
+# What the bound leaves behind is counted and said, and **counted** is the word:
+# until [113] the line printed the bound itself, so a brief of twelve lines cut at
+# four said "4 more line(s)" about the eight it dropped. And a last line with no
+# newline after it is a line, the way `receipt_keep_branch` reads one.
 retro__quote() {
   local max="${1:-0}" line n=0
-  while IFS= read -r line; do
+  while IFS= read -r line || [ -n "$line" ]; do
     n=$((n + 1))
-    if [ "$max" -gt 0 ] && [ "$n" -gt "$max" ]; then
-      printf '> [%s more line(s) not carried here: RETRO_BRIEF_MAX_LINES]\n' "$max"
-      return 0
-    fi
+    if [ "$max" -gt 0 ] && [ "$n" -gt "$max" ]; then continue; fi
     printf '> %s\n' "$line"
   done
+  if [ "$max" -gt 0 ] && [ "$n" -gt "$max" ]; then
+    printf '> [%s more line(s) not carried here: RETRO_BRIEF_MAX_LINES]\n' "$((n - max))"
+  fi
   return 0
 }
 
@@ -804,51 +702,134 @@ retro_index() {
 }
 
 # ── the retry channel ────────────────────────────────────────────────────────
+#
+# Three moves, two shells ([113]). The **iteration** assembles what its red branches
+# said and hands it over in its answer (`retro_keep_brief`); the **pilot** keeps it
+# for the next attempt at that ticket, or throws it away, on the failure policy's
+# action (`retro_brief_land`); and every shell renders the copy it holds — the
+# pilot's, or the one an iteration was forked with (`retro_brief`). What travels
+# between the two is one line, because the answer is records of one line each and
+# `loop__record` flattens whatever a value carries: the brief goes **escaped**, and
+# stays escaped in the pilot's memory until a prompt is rendered from it.
 
-retro__brief_path() {
-  printf '%s/brief.%s\n' "$RALPH_RETRO_STATE" "$(printf '%s' "$1" | tr -c 'A-Za-z0-9._-' '_')"
+# The one line a text becomes: `\` first, then line feed, tab and carriage return,
+# each as a backslash and a letter. Total and reversible, which is the whole
+# contract: every backslash this writes is followed by `\`, `n`, `t` or `r`, so no
+# other sequence can appear in what it returns, whatever the text carried.
+retro__escape() {
+  local text="$1"
+  text="${text//\\/\\\\}"
+  text="${text//$'\n'/\\n}"
+  text="${text//$'\t'/\\t}"
+  text="${text//$'\r'/\\r}"
+  printf '%s\n' "$text"
 }
 
-# What this iteration's red branches said, kept for the next attempt at the same
-# ticket. Read out of the receipt's own kept copy, which is the point of [10]
+# And back, for what `retro__escape` wrote and nothing else. `printf '%b'` is the
+# whole decoder, and it is exact for that input by construction: `%b` reads `\\`,
+# `\n`, `\t` and `\r` as this module wrote them, and the sequences that would make
+# it do something else — `\c`, which stops the output, an octal `\0NNN` — can only
+# begin at a backslash this module did not write. A text that carried a `\c` of its
+# own arrives here as `\\c`, which `%b` reads as a backslash and a `c`.
+retro__unescape() {
+  printf '%b' "$1"
+}
+
+# What a brief is filed under: the ticket's id, escaped like the brief, so that an
+# id is one field whatever it carries and two ids never share a key. (It was the
+# id with every unusual character turned to `_` until [113], when the key was a
+# file name: `a b` and `a_b` were then one brief.)
+retro__brief_key() {
+  retro__escape "$1"
+}
+
+# What this iteration's red branches said, for the next attempt at the same
+# ticket — read out of the receipt's own kept copy, which is the point of [10]
 # keeping it: the gate has already removed the streams and the prompts by now, and
-# `run.log` is a file the judged session can rewrite.
+# `run.log` is a file the judged session can rewrite. **Handed over, never
+# written**: the text goes into `RALPH_RETRO_BRIEF`, escaped, for the caller to put
+# in this iteration's answer, and what the pilot does with it is the pilot's
+# decision ([113]). Until then it was `brief.<id>` in the retro's workspace, and a
+# name is not a guard.
+#
+# Called on a retry and on nothing else, by `loop__iterate`. Nothing when no red
+# branch said anything, which is the answer `none` and leaves the brief of the
+# attempt before standing.
 retro_keep_brief() {
-  local ticket="$1" name path
+  local name said text=''
+  RALPH_RETRO_BRIEF=''
   [ -n "${RALPH_RETRO_STATE:-}" ] || return 0
-  path="$(retro__brief_path "$ticket")"
-  : >"$path.next" 2>/dev/null || return 0
   proc_lines "$(receipt_branches)"
   for name in ${PROC_LINES[@]+"${PROC_LINES[@]}"}; do
     [ -n "$name" ] || continue
-    {
-      printf '%s said:\n' "$name"
-      receipt_branch_text "$name"
-      printf '\n'
-    } >>"$path.next" 2>/dev/null || true
+    said="$(receipt_branch_text "$name")" || said=''
+    text="$text$name said:"$'\n'"$said"$'\n\n'
   done
-  if [ -s "$path.next" ]; then
-    mv -f "$path.next" "$path" 2>/dev/null || rm -f "$path.next"
-  else
-    rm -f "$path.next"
-  fi
+  [ -n "$text" ] || return 0
+  RALPH_RETRO_BRIEF="$(retro__escape "$text")"
   return 0
 }
 
-retro_drop_brief() {
-  [ -n "${RALPH_RETRO_STATE:-}" ] || return 0
-  rm -f "$(retro__brief_path "$1")" 2>/dev/null || true
+# The briefs of ENTRIES once one iteration's answer is applied to them. **Pure**,
+# for the reason `retro__apply` is: the answer in, the entries out, nothing else
+# read or written.
+#
+# What decides is the failure policy's ACTION, which the answer carries anyway:
+#
+#   `retry:*` with a brief   it is this ticket's brief now, the old one gone
+#   `retry:*` with none      the old one stands — an attempt nothing judged (a
+#                            session that delivered nothing, a deadline) leaves
+#                            what the gate said the time before
+#   anything else            the ticket has stopped moving, so its brief goes: a
+#                            brief carried past the attempt it describes would tell
+#                            the next session about work that has since landed
+retro__brief_apply() {
+  local entries="$1" action="$3" brief="$4" key line id text kept='' old=''
+  key="$(retro__brief_key "$2")"
+  proc_lines "$entries"
+  for line in ${PROC_LINES[@]+"${PROC_LINES[@]}"}; do
+    proc_split $'\t' "$line" id text
+    if [ "$id" = "$key" ]; then
+      old="$text"
+      continue
+    fi
+    kept="$kept$line"$'\n'
+  done
+  case "$action" in
+    retry:*)
+      [ -n "$brief" ] || brief="$old"
+      [ -z "$brief" ] || kept="$kept$key"$'\t'"$brief"$'\n'
+      ;;
+  esac
+  printf '%s' "$kept"
   return 0
 }
 
+# One iteration's brief, applied in the pilot and nowhere else — called by
+# `loop.sh` when it reads an answer it accepts, in its own shell and never in a
+# subshell, because `RETRO__BRIEFS` has to be the run's and not a copy.
+retro_brief_land() {
+  RETRO__BRIEFS="$(retro__brief_apply "$RETRO__BRIEFS" "$1" "$2" "$3")"
+  return 0
+}
+
+# What the gate said the last time this ticket was tried, for a prompt: the entry
+# of the copy this shell holds, decoded, quoted and bounded by
+# `RETRO_BRIEF_MAX_LINES`. Found by expansion and never through a heredoc, a
+# here-string or a file ([108], [114]): this is the path into a prompt.
 retro_brief() {
-  local path max
-  [ -n "${RALPH_RETRO_STATE:-}" ] || return 0
-  path="$(retro__brief_path "$1")"
-  [ -s "$path" ] || return 0
-  max="${RETRO_BRIEF_MAX_LINES:-120}"
-  case "$max" in '' | *[!0-9]*) max=120 ;; esac
-  retro__quote "$max" <"$path"
+  local key line id text max
+  key="$(retro__brief_key "$1")"
+  proc_lines "$RETRO__BRIEFS"
+  for line in ${PROC_LINES[@]+"${PROC_LINES[@]}"}; do
+    proc_split $'\t' "$line" id text
+    [ "$id" = "$key" ] || continue
+    [ -n "$text" ] || return 0
+    max="${RETRO_BRIEF_MAX_LINES:-120}"
+    case "$max" in '' | *[!0-9]*) max=120 ;; esac
+    retro__unescape "$text" | retro__quote "$max"
+    return 0
+  done
   return 0
 }
 
@@ -1285,7 +1266,7 @@ retro_run() {
   dir="$(mktemp -d "$RALPH_RETRO_STATE/session.XXXXXX")" || return 0
   # Where the session's stream is made, for the instant `session_spawn` takes to
   # open and unlink it ([97]). It had a name for the whole session until then, one
-  # level below where the seal of [83] walks and read after its window had closed —
+  # level below where the census of [83] walked and read after its window had closed —
   # and one assistant event appended to it by a process the judged session left
   # behind put a lesson of its own into `LEARNINGS.md`, a record under
   # `learning-records/` and a ticket on the human sink.
@@ -1419,7 +1400,7 @@ retro_run() {
   # because what happens to it is not what happens to a rule: a bar to clear, an
   # inventory to consult, and a cheapest answer to name. What it shares with the
   # escalation above is the shape of the ticket, and that is shared as code.
-  capability_review "$RETRO_TOKEN" "$ticket" "$findings" "$RALPH_RETRO_STATE"
+  capability_review "$RETRO_TOKEN" "$ticket" "$findings"
 
   rm -rf "$dir"
   return 0

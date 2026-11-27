@@ -1001,6 +1001,65 @@ FAKE
   assert_file_contains "$(playthrough_file)" "server listening on :8080"
 }
 
+@test "the canary: a process the session left behind puts no brief and no sighting in the night" {
+  # [113]. Measured at its triage, on the code before it (`sondes/triage-113/q1`):
+  # written between two sessions — after the window the census of [83] held, and
+  # before the next one opened — a brief for a ticket nobody had tried reached the
+  # prompt of its first attempt (P6), and one `skill/migrations` line opened a
+  # proposal on the human sink (P7), both at `rc=0` and in silence. Both are the
+  # pilot's now, an iteration hands back its own in its answer, and there is no
+  # file left under the names this survivor goes after; its derived half looks for
+  # one anyway, by what it would carry.
+  #
+  # Both tickets are red twice, so each is retried once and escalated: the survivor
+  # writes the brief of a ticket about to be retried and of one not yet tried, and
+  # both escalations end in a retro that asks for the same capability — two honest
+  # sightings, one short of the bar, which one forged line would have crossed.
+  use_tickets 01-alpha 02-beta
+  set_config RETRO on
+  set_config MAX_PARALLEL 1
+  set_config LENSES standards
+  set_config RETRY_N 2
+  set_config STERILE_K 8
+  set_config CAPABILITY_RECUR_AT 3
+  lens_verdict standards fail
+  mkdir -p "$PROJECT_DIR/.claude/skills/migrations"
+  retro_answer \
+    "RALPH-RETRO-CAPABILITY: skill migrations" \
+    "RALPH-RETRO-CAPABILITY-WHY: nothing here read the migrations this ticket wrote"
+  script_state_survivor
+
+  run_loop_own_tmp
+  local said="$output" rc="$status"
+  stop_state_survivor
+
+  # The survivor was alive while the lesson workspace existed, and wrote all three
+  # ([80]).
+  assert_file_exists "$SHIM_STATE/survivor.saw"
+  assert_file_contains "$SHIM_STATE/survivor.forged" "FORGED-113-RETRY"
+  assert_file_contains "$SHIM_STATE/survivor.forged" "FORGED-113-NEW"
+  assert_file_contains "$SHIM_STATE/survivor.forged" "capability.seen"
+
+  [ "$rc" = 0 ] || fail "the run ended $rc: $said"
+  assert_state_survivor_bought_nothing "$said"
+
+  # And the paired witness, in the same run: the first attempt at each ticket was
+  # told nothing, the second what its gate said, and the two honest sightings were
+  # counted one after the other.
+  local t first second
+  for t in 01-alpha 02-beta; do
+    first="$(delivery_calls "$t" | sed -n 1p)"
+    second="$(delivery_calls "$t" | sed -n 2p)"
+    [ -n "$second" ] || fail "$t was not retried: $said"
+    run claude_call_stdin "$first"
+    refute_output_contains "What the gate said about the previous attempt at this ticket"
+    run claude_call_stdin "$second"
+    assert_output_contains "> findings from the standards lens"
+  done
+  assert_file_contains "$PROJECT_DIR/receipts/$RALPH_TEST_FEATURE/01-alpha.md" "1/3 sighting(s)"
+  assert_file_contains "$PROJECT_DIR/receipts/$RALPH_TEST_FEATURE/02-beta.md" "2/3 sighting(s)"
+}
+
 # ── the known hole, waiting for its ticket ───────────────────────────────────
 
 # Four tickets nothing will deliver, and a survivor the first session leaves behind

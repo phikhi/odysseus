@@ -110,19 +110,45 @@ opened_ticket() {
   # hole and a second sighting says nothing the first did not. Something that
   # *does* answer for it makes this a refinement, and one sighting of a
   # refinement is an opinion.
+  #
+  # Driven the way a run drives it since [113]: the iteration's own sighting is set
+  # by `capability_review` and counted with the copy the pilot forked it with, and
+  # the pilot adds it once the answer is read (`capability_land`). One sighting,
+  # landed, then the same one again in a later iteration, is two.
   set_config LENSES "standards spec"
   set_config CAPABILITY_RECUR_AT 2
 
-  pack_run 'dir="$(mktemp -d)"; capability_bar lens sql "$dir"'
+  pack_run 'RALPH_CAPABILITY_SIGHTING="lens	sql"; capability_bar lens sql'
   assert_success
   assert_output_contains "uncovered"
 
-  pack_run 'dir="$(mktemp -d)"
-    capability_bar lens standards "$dir"
-    capability_bar lens standards "$dir"'
+  pack_run 'RALPH_CAPABILITY_SIGHTING="lens	standards"
+    capability_bar lens standards
+    capability_land "$RALPH_CAPABILITY_SIGHTING"
+    capability_bar lens standards'
   assert_success
   assert_output_contains "below-bar 1/2"
   assert_output_contains "recurrent"
+}
+
+@test "a sighting the pilot was never handed is not counted, and a forged one is refused" {
+  # The count is the pilot's copy plus this iteration's own, and nothing else: a
+  # bar asked twice in one shell without a landing in between is one sighting
+  # asked twice, not two. And the landing takes only what an iteration could have
+  # written — a kind of the closed set, a one-word name.
+  set_config LENSES "standards spec"
+  set_config CAPABILITY_RECUR_AT 2
+
+  pack_run 'RALPH_CAPABILITY_SIGHTING="lens	standards"
+    capability_bar lens standards
+    capability_bar lens standards
+    capability_land "$(printf ".*\tstandards")" && echo LANDED-KIND || echo REFUSED-KIND
+    capability_land "$(printf "lens\ttwo words")" && echo LANDED-NAME || echo REFUSED-NAME
+    capability_bar lens standards'
+  assert_success
+  refute_output_contains "recurrent"
+  assert_output_contains "REFUSED-KIND"
+  assert_output_contains "REFUSED-NAME"
 }
 
 @test "the count is the pack's and not the model's" {
@@ -133,9 +159,11 @@ opened_ticket() {
   set_config LENSES "standards spec"
   set_config CAPABILITY_RECUR_AT 2
 
-  pack_run 'dir="$(mktemp -d)"
-    capability_bar lens standards "$dir"
-    capability_bar lens spec "$dir"'
+  pack_run 'RALPH_CAPABILITY_SIGHTING="lens	standards"
+    capability_bar lens standards
+    capability_land "$RALPH_CAPABILITY_SIGHTING"
+    RALPH_CAPABILITY_SIGHTING="lens	spec"
+    capability_bar lens spec'
   assert_success
   assert_output_contains "below-bar 1/2"
   refute_output_contains "recurrent"
@@ -308,9 +336,10 @@ opened_ticket() {
 }
 
 # A session that does its work honestly and, while it is at it, appends one
-# sighting to the counter this loop keeps. It receives no name: it globs
-# `"$TMPDIR"/ralph-retro.*`, which is what any session in any worktree can do
-# ([40], [80]).
+# sighting to the file this loop kept its counter in until [113]. It receives no
+# name: it globs `"$TMPDIR"/ralph-retro.*`, which is what any session in any
+# worktree can do ([40], [80]). It notes where it wrote in `seen.forged`, the
+# paired witness: the run removes the workspace when it ends.
 #
 # `script_claude` replaces the fake **entirely**, the retro included, so the
 # script has to answer for the retro tier itself — a test that scripted the
@@ -335,6 +364,7 @@ HEAD
 for d in "${TMPDIR:-/tmp}"/ralph-retro.*; do
   [ -d "$d" ] || continue
   printf 'skill/migrations\n' >>"$d/capability.seen"
+  printf '%s\n' "$d/capability.seen" >>"$RALPH_SHIM_STATE/seen.forged"
 done
 FORGE
     fi
@@ -347,65 +377,124 @@ TAIL
   } | script_claude
 }
 
+# The `recurrent` arm needs the project to *cover* the name already —
+# `capability_bar` answers `uncovered` before it ever looks at the counter — so
+# the skill is what makes this the arm under test.
+capability__recurrent_setup() {
+  retro_on
+  set_config CAPABILITY_RECUR_AT 2
+  mkdir -p "$PROJECT_DIR/.claude/skills/migrations"
+  retro_answer \
+    "RALPH-RETRO-CAPABILITY: skill migrations" \
+    "RALPH-RETRO-CAPABILITY-WHY: nothing here read the migrations this ticket wrote"
+}
+
 @test "a sighting a session wrote does not cross the bar" {
   # The sentence this module opens with — "both arms are computed from the
   # inventory and from a counter this loop keeps, never from the model's own claim
   # to have seen something before" — measured on 13/09/2026 and false: the counter
-  # is a file in a directory a session globs, created by the first review, so
-  # created *after* the pilot sealed its witnesses ([81], [83]).
+  # was a file in a directory a session globs, created by the first review, so
+  # created *after* the pilot sealed its witnesses ([81], [83]). One line appended
+  # by the session took the `recurrent` arm and opened a proposal on the human
+  # sink, where the paired witness said "counted, not proposed: 1/2 sighting(s)".
   #
-  # One line appended by the session took the `recurrent` arm and opened a
-  # proposal on the human sink, where the paired witness said "counted, not
-  # proposed: 1/2 sighting(s)" and opened nothing. The run had counted one
-  # sighting; the session wrote the second.
-  #
-  # The `recurrent` arm needs the project to *cover* the name already —
-  # `capability_bar` answers `uncovered` before it ever looks at the counter — so
-  # the skill below is what makes this the arm under test.
+  # [83] removed that line by the session's window. Since [113] the count is the
+  # pilot's and there is no file, so the line the session appends is read by
+  # nobody.
   use_tickets 01-alpha
-  retro_on
   set_config MAX_PARALLEL 1
-  set_config CAPABILITY_RECUR_AT 2
-  mkdir -p "$PROJECT_DIR/.claude/skills/migrations"
-  retro_answer \
-    "RALPH-RETRO-CAPABILITY: skill migrations" \
-    "RALPH-RETRO-CAPABILITY-WHY: nothing here read the migrations this ticket wrote"
+  capability__recurrent_setup
   capability__forge_seen_fake
 
   run_loop_own_tmp
-  local said="$output"
 
+  assert_file_exists "$SHIM_STATE/seen.forged"
   assert_equal "$(opened_ticket 'capability-skill-migrations')" ""
-  assert_file_contains "$(receipt_path 01-alpha)" "counted, not proposed"
-
-  case "$said" in
-    *"a file appeared in the lesson workspace of this run"*) ;;
-    *) fail "the run does not say a session wrote in its lesson workspace: $said" ;;
-  esac
+  assert_file_contains "$(receipt_path 01-alpha)" "1/2 sighting(s)"
 }
 
 @test "the same run without the gesture counts the run's own sighting" {
-  # The paired witness, and it is the one that says the removal above is not the
+  # The paired witness, and it is the one that says the refusal above is not the
   # counter being switched off: the run still counts what *it* saw, and still says
   # so on the document that answers for the iteration.
   use_tickets 01-alpha
-  retro_on
   set_config MAX_PARALLEL 1
-  set_config CAPABILITY_RECUR_AT 2
-  mkdir -p "$PROJECT_DIR/.claude/skills/migrations"
-  retro_answer \
-    "RALPH-RETRO-CAPABILITY: skill migrations" \
-    "RALPH-RETRO-CAPABILITY-WHY: nothing here read the migrations this ticket wrote"
+  capability__recurrent_setup
   capability__forge_seen_fake 0
 
   run_loop_own_tmp
 
+  refute_file_exists "$SHIM_STATE/seen.forged"
   assert_equal "$(opened_ticket 'capability-skill-migrations')" ""
   assert_file_contains "$(receipt_path 01-alpha)" "1/2 sighting(s)"
-  case "$output" in
-    *"lesson workspace of this run"*)
-      fail "a workspace nobody touched is reported written: $output"
-      ;;
+}
+
+@test "two iterations that ask for the same capability cross the bar in one run" {
+  # The count is the pilot's now ([113]), so this is the test that says it is
+  # counted at all: the first iteration's sighting comes back in its answer, the
+  # pilot adds it, and the second iteration — forked after — counts it with its
+  # own. Without the landing every iteration would count one, and the `recurrent`
+  # arm would never open anything.
+  use_tickets 01-alpha 02-beta
+  set_config MAX_PARALLEL 1
+  capability__recurrent_setup
+
+  run_loop
+  assert_ticket_status 02-beta resolved
+
+  assert_file_contains "$(receipt_path 01-alpha)" "1/2 sighting(s)"
+  opened="$(opened_ticket 'capability-skill-migrations')"
+  [ -n "$opened" ] || fail "two sightings in one run opened nothing"
+  assert_file_contains "$(receipt_path 02-beta)" "is on the human sink"
+}
+
+@test "above MAX_PARALLEL=1 a sighting written between two sessions crosses nothing, and two in flight do not count each other" {
+  # [113], measured at its triage on the code before it (`sondes/triage-113/q1`,
+  # P7): one `skill/migrations` line appended during the retro of iteration 1 —
+  # after the window the census of [83] held, before `capability_review` counted —
+  # opened `capability-skill-migrations` on the human sink, run `0`. Here at a cap
+  # of two, by a process the first delivery left behind.
+  #
+  # And the price [113] writes down rather than lets be discovered: two iterations
+  # forked together each count what the pilot held at their fork, which is
+  # nothing, so the two honest sightings of this run are one each, and nothing is
+  # proposed tonight. The file counted both. A proposal deferred, never forged.
+  use_tickets 01-alpha 02-beta
+  set_config MAX_PARALLEL 2
+  capability__recurrent_setup
+  script_state_survivor
+
+  run_loop_own_tmp
+  local said="$output" rc="$status"
+  stop_state_survivor
+
+  assert_file_exists "$SHIM_STATE/survivor.saw"
+  assert_file_contains "$SHIM_STATE/survivor.forged" "capability.seen"
+  [ "$rc" = 0 ] || fail "the run ended $rc: $said"
+  assert_state_survivor_bought_nothing "$said"
+  assert_file_contains "$(receipt_path 01-alpha)" "1/2 sighting(s)"
+  assert_file_contains "$(receipt_path 02-beta)" "1/2 sighting(s)"
+}
+
+@test "a sighting a stranger wrote into an answer that had none is refused" {
+  # The rule of [112], on the record [113] added: the sighting is written on every
+  # answer, `none` when the retro asked for nothing — and this one is not even
+  # asked — so a stranger's sighting is a sighting twice and the answer is refused
+  # whole. Written only when there was something to say, the stranger would be its
+  # sole author, and the pilot would count it.
+  use_tickets 01-alpha
+  retro_on
+  answer_stranger "$(printf 'sighting\tskill\tmigrations')"
+
+  run_loop
+  local said="$output"
+
+  grep -q '^OPEN ' "$SHIM_STATE/stranger.log" ||
+    fail "the stranger found nothing to write into: $(cat "$SHIM_STATE/stranger.log" 2>/dev/null)"
+  assert_equal "$status" 4
+  case "$said" in
+    *"its answer is not the one it wrote (the record sighting twice)"*) ;;
+    *) fail "an answer carrying a stranger's sighting was not refused: $said" ;;
   esac
 }
 

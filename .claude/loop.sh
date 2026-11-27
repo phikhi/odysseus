@@ -705,12 +705,19 @@ loop__record() {
 # the only one. A record written only when there is something to say is a record a
 # stranger can be the sole author of.
 #
+# And two more of the same kind since [113], after the lesson and by the same rule.
+# BRIEF is what the iteration's red branches said, as `retro_keep_brief` escaped it
+# onto one line — `loop__record` flattens a line feed to a space, so a brief that
+# travelled unescaped would arrive as one line — or nothing. SIGHTING is what its
+# retro asked for, `kind<TAB>name` as `capability_review` set it, or nothing. Each
+# is written every time, `none` when there is nothing.
+#
 # Non-zero when a record could not be written, and the rest is not attempted: a
 # half-written answer with an outcome in it would be a verdict nobody vouches for.
 loop__answer() {
   local outcome="$1" posture="${2:-}" turns="${3:-}" cost="${4:-}" tokens="${5:-}"
   local action="${6:-}" rollback="${7:-}" rest="${8:-}" lesson="${9:-}" line subject said
-  local kind id path supersedes gist
+  local brief="${10:-}" sighting="${11:-}" kind id path supersedes gist name
   loop__record posture "$posture" || return 1
   loop__record turns "$turns" || return 1
   loop__record cost "$cost" || return 1
@@ -733,6 +740,17 @@ loop__answer() {
     loop__record lesson "$kind" "$id" "$path" "$supersedes" "$gist" || return 1
   else
     loop__record lesson none || return 1
+  fi
+  if [ -n "$brief" ]; then
+    loop__record brief "$brief" || return 1
+  else
+    loop__record brief none || return 1
+  fi
+  if [ -n "$sighting" ]; then
+    proc_split $'\t' "$sighting" kind name
+    loop__record sighting "$kind" "$name" || return 1
+  else
+    loop__record sighting none || return 1
   fi
   loop__record outcome "$outcome"
 }
@@ -857,8 +875,10 @@ loop__iterate() {
   local RALPH_ROLLBACK_FAILED=0
   # What this iteration's retro distilled, for its answer ([112]): set by
   # `retro_run` in this frame, the way `RALPH_RETRO_QUOTA` is, and local for the
-  # reason the two below are.
-  local RALPH_RETRO_LESSON=''
+  # reason the two below are. And the two that travel beside it since [113]: what
+  # its red branches said, for the next attempt at this ticket (`retro_keep_brief`),
+  # and what its retro asked for, for the count of the night (`capability_review`).
+  local RALPH_RETRO_LESSON='' RALPH_RETRO_BRIEF='' RALPH_CAPABILITY_SIGHTING=''
   # Declared here rather than left to the failure policy's own assignment, and the
   # locality is the point: these belong to *this* iteration, and with two in flight
   # a global would be one sibling reading the other's escalation ([10] on [13]).
@@ -989,13 +1009,6 @@ loop__iterate() {
   # at startup — never as an empty tracker.
   seen="$(failures_tracker_snapshot)"
   tracker_pin="$(tracker_snapshot)" || tracker_pin=""
-  # The census of everything the lesson workspace carries that the run's own
-  # seal cannot reach: it was taken by the pilot before this fork existed, and a
-  # fork can put nothing back into it, so the two objects this run creates *after*
-  # it — the brief of a retried ticket and the count of what a retro asked for —
-  # were held by nothing at all until [83]. Derived, never listed: what this
-  # iteration answers for is whatever the seal does not already cover.
-  retro_hold_state || true
   rc=0
   loop_spawn_session "$ticket" "$outfile" || rc=$?
   # A session that was never spawned, because a channel it would have been handed —
@@ -1058,16 +1071,13 @@ loop__iterate() {
   # night that stops without naming what stopped it is the same half-truth as a
   # night that does not stop.
   #
-  # The lesson index is not among them since [112]: it is in no file of this run,
-  # so there is nothing of it here for a session to have moved.
-  #
-  # And the second voice is the one the seal cannot carry ([83]): what the *run*
-  # created in those holders after the pilot sealed them, which is the brief of a
-  # retried ticket and the count of what a retro asked for. It is asked here, at
-  # the same instant and for the same reason as the one above — before anything
-  # below reads one of them, and well before the gate, the retro and the
-  # capability bar do.
-  proc_lines "$(gate_witness_note || true)"$'\n'"$(retro_state_note || true)"
+  # The lesson index is not among them since [112], nor the brief of a retried
+  # ticket and the count of what a retro asked for since [113]: they are in no file
+  # of this run, so there is nothing of them here for a session to have moved. The
+  # second voice that stood here for those two — the census of [83], which held
+  # them by this session's window — went with them, and why is at the top of the
+  # retro's workspace in `retro.sh`.
+  proc_lines "$(gate_witness_note || true)"
   for witness_note in ${PROC_LINES[@]+"${PROC_LINES[@]}"}; do
     [ -n "$witness_note" ] || continue
     loop_log "$ticket: $witness_note"
@@ -1446,10 +1456,14 @@ loop__iterate() {
   # The **brief** is free and travels between two attempts at the same ticket: a
   # red gate is the one iteration whose findings a later session actually needs,
   # and it is also the one that leaves no receipt, because a fresh retry is not an
-  # iteration the loop has finished with. So it is kept here, out of the copy the
-  # receipt made while the gate's temporary directory still existed, and dropped
-  # the moment the ticket stops moving — a brief carried past the attempt it
-  # describes would tell the next session about work that has since landed.
+  # iteration the loop has finished with. So it is assembled here, out of the copy
+  # the receipt made while the gate's temporary directory still existed, and
+  # handed to the pilot in this iteration's answer ([113]): the pilot keeps it for
+  # the next attempt on a retry and throws it away on anything else, the moment
+  # the ticket stops moving — a brief carried past the attempt it describes would
+  # tell the next session about work that has since landed. This shell writes
+  # nothing for it: until [113] it was a file of the retro's workspace, and what a
+  # process left behind by a session wrote there reached the next prompt.
   #
   # The **retro** costs a session and runs only where a document exists, which is
   # the same condition as the receipt and therefore not a second list to keep in
@@ -1459,7 +1473,6 @@ loop__iterate() {
   # silent promotion the ticket refuses.
   case "${RALPH_FAILURE_ACTION:-none}" in
     retry:*) retro_keep_brief "$ticket" ;;
-    *) retro_drop_brief "$ticket" ;;
   esac
   if [ "$emit" = 1 ]; then
     receipt_fact outcome "$outcome"
@@ -1496,7 +1509,8 @@ loop__iterate() {
   # lesson about identities, one layer up.
   loop__answer "$outcome" "$posture" "${turns:-0}" "${cost:-0}" "${tokens:-0}" \
     "${RALPH_FAILURE_ACTION:-none}" "${RALPH_ROLLBACK_FAILED:-0}" "$drift" \
-    "${RALPH_RETRO_LESSON:-}" || true
+    "${RALPH_RETRO_LESSON:-}" "${RALPH_RETRO_BRIEF:-}" \
+    "${RALPH_CAPABILITY_SIGHTING:-}" || true
   return 0
 }
 
@@ -1734,7 +1748,7 @@ loop__reap() {
 loop__finish() {
   local ticket="$1" back="$2" n="$3" tree="$4" pin="$5" outcome='' posture=''
   local turns='' cost='' tokens='' action='' rollback='' drift='' line key value
-  local rest subject said seen=' ' after=0 forged='' lesson=''
+  local rest subject said seen=' ' after=0 forged='' lesson='' brief='' sighting=''
 
   # The answer, read once and the read end closed at once, before this function
   # starts a single program ([98]). Complete lines only: a record cut by a child
@@ -1747,7 +1761,8 @@ loop__finish() {
   # outcome, a record no iteration writes — the iteration wrote none of those. The
   # lesson is one of the records written once ([112]): an iteration writes it every
   # time, `none` when its retro distilled nothing, so a lesson a stranger wrote is
-  # a lesson twice.
+  # a lesson twice. The brief and the sighting are two more ([113]), by the same
+  # rule and for the same reason.
   case "$back" in
     '' | *[!0-9]*) ;;
     *)
@@ -1758,7 +1773,7 @@ loop__finish() {
         [ "$after" = 0 ] || forged='a record after its outcome'
         case "$key" in
           drift) ;;
-          posture | turns | cost | tokens | action | rollback-failed | lesson | outcome)
+          posture | turns | cost | tokens | action | rollback-failed | lesson | brief | sighting | outcome)
             case "$seen" in
               *" $key "*) forged="the record $key twice" ;;
             esac
@@ -1775,6 +1790,8 @@ loop__finish() {
           action) action="$value" ;;
           rollback-failed) rollback="$value" ;;
           lesson) lesson="$value" ;;
+          brief) brief="$value" ;;
+          sighting) sighting="$value" ;;
           drift) drift="$drift$value"$'\n' ;;
         esac
       done <&"$back"
@@ -1782,6 +1799,8 @@ loop__finish() {
       ;;
   esac
   [ "$lesson" != none ] || lesson=''
+  [ "$brief" != none ] || brief=''
+  [ "$sighting" != none ] || sighting=''
 
   # **An answer its iteration did not write is no answer at all**, and the run stops
   # on it. Nothing but the iteration holds the write end — the pilot closes its own
@@ -1794,6 +1813,7 @@ loop__finish() {
   if [ -n "$forged" ]; then
     loop_log "iteration $n: $ticket — its answer is not the one it wrote ($forged): something other than the iteration held the channel it answers on. Read as no answer at all, given back if it is still claimed, and stopping: an instrument a stranger writes into is already closed"
     outcome=answer-refused posture='' turns='' cost='' tokens='' action='' rollback='' drift=''
+    brief='' sighting=''
     # The lesson goes with the rest and is not landed. It is kept for one sentence
     # below and nothing else: the record it names may be on disk, and saying so is
     # the difference between a lesson that was refused and a retro that found
@@ -1893,6 +1913,23 @@ loop__finish() {
     [ -n "$subject" ] || continue
     loop_journal_append "$subject" "$said" 0 0 0
   done
+
+  # And the two other things an iteration hands back for the rest of the night
+  # ([113]): the brief its failure policy left for the next attempt at this ticket,
+  # and what its retro asked for. Landed here for the reason the lesson is — these
+  # are the night's copies, and a subshell would take its copy away with it — and
+  # from an answer this pilot read as one: an iteration that died, or whose answer
+  # was refused, leaves neither, and the next attempt rediscovers what it would
+  # have been told. The brief is kept or thrown away on the action the same answer
+  # carries, and never on its presence alone.
+  case "$outcome" in
+    answer-refused | iteration-lost) ;;
+    *)
+      retro_brief_land "$ticket" "$action" "$brief"
+      capability_land "$sighting" ||
+        loop_log "iteration $n: $ticket — the sighting its answer carried is not one this loop names (${sighting//$'\t'/ }): not counted"
+      ;;
+  esac
 
   # The pin dies with the iteration: the next one is entitled to the rules it is
   # handed, including a rule this iteration legitimately delivered. Leaked on a
@@ -2250,13 +2287,14 @@ loop_main() {
   # then. `LEARNINGS.md` sits in the main working tree, outside every tree the
   # scope-guard compares, and a session that found its way there could write it.
   #
-  # The index is held in a variable of this shell and never in a file ([112]): an
-  # iteration inherits it at the fork, and what it distils comes back in its answer
-  # for `loop__finish` to land. The workspace beside it — the brief, the records'
-  # guard, the retro's own session — is in `$TMPDIR` under a `mktemp` name this
-  # shell never exports, the same secret as the ignore pin ([30]), the tracker
-  # register ([40]) and the receipt workspace ([10]) — the writers are subshells of
-  # this one, and `claude` is not.
+  # The index is held in a variable of this shell and never in a file ([112]), and
+  # so are the briefs and the count of what a retro asked for ([113]): an iteration
+  # inherits them at the fork, and what it produces comes back in its answer for
+  # `loop__finish` to land. The workspace beside them — the capability baseline,
+  # the records' guard, the retro's own session — is in `$TMPDIR` under a `mktemp`
+  # name this shell never exports, which is a convenience and not a guard
+  # (`$TMPDIR` enumerates, [80]): what holds each of those three is written at the
+  # top of that workspace in `retro.sh`, and nothing in it is read by a prompt.
   #
   # A run that cannot make it loses the fourth layer and keeps the night: a lesson
   # is what a *later* session would have known, and refusing to grind over it would
@@ -2292,7 +2330,7 @@ loop_main() {
   RALPH_WITNESS_SEAL="$(gate_witness_seal "${RALPH_FRONTIER_COMMON:-}" \
     "${RALPH_PLAYTHROUGH_SPEC:-}" "${RALPH_RETRO_STATE:-}")" || RALPH_WITNESS_SEAL=''
   if [ -z "${RALPH_WITNESS_SEAL:-}" ]; then
-    loop_log "no seal of this run's own witnesses — the pinned rules, the PATH baseline, the guard census, the forensic witness, and the flow the value gate replays are held by their names alone from here, and a session that reaches one of them costs nothing ([81]) — and what this run writes into those holders afterwards is held by nothing either, since the iteration takes its own census against this one ([83])"
+    loop_log "no seal of this run's own witnesses — the pinned rules, the PATH baseline, the guard census, the forensic witness, and the flow the value gate replays are held by their names alone from here, and a session that reaches one of them costs nothing ([81])"
   fi
 
   local iteration=0 sterile=0 ticket frontier_refused=0 reclaimed rid rdisposition

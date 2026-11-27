@@ -366,6 +366,42 @@ FAKE
   assert_output_contains "CLASH"
 }
 
+@test "a ticket in flight clashes with itself, and the pilot's scan does not start it twice" {
+  # [113]. The line skipped the ticket itself from [13] on, and no test looked
+  # (measured at the triage, `sondes/triage-113/q1`, P8: `01-alpha` against
+  # `01-alpha` in flight, no clash). It matters on one path: the failure policy
+  # gives a ticket back to the frontier before its iteration has finished — the
+  # drift scans, the brief and the answer come after `tracker_unclaim` — so above a
+  # cap of one, a sibling that finishes in that tail sends the pilot back to a
+  # frontier that holds the ticket again. A second attempt then starts while the
+  # first is still in flight, and it is handed no brief: the first has not
+  # answered. Asked here of the predicate and of the pilot's own scan, loaded out
+  # of `loop.sh`; a whole run would have to hold an iteration in its tail on
+  # demand, and nothing in the harness can do that without standing in for the
+  # very functions it would be holding.
+  use_tickets 01-alpha 02-beta
+
+  pack_run 'concurrency_clashes 01-alpha "01-alpha" && echo SELF-CLASH || echo SELF-FREE'
+  assert_output_contains "SELF-CLASH"
+  pack_run 'concurrency_clashes 01-alpha "02-beta 01-alpha" && echo AMONG-CLASH || echo AMONG-FREE'
+  assert_output_contains "AMONG-CLASH"
+  # And what must not change with it: a disjoint sibling is still no clash.
+  pack_run 'concurrency_clashes 01-alpha "02-beta" && echo CLASH || echo FREE'
+  assert_output_contains "FREE"
+
+  local script="$RALPH_TEST_DIR/next-ticket.sh"
+  cat >"$script" <<'ASK'
+eval "$(awk '/^loop__next_ticket\(\) \{/,/^}/' "$RALPH_DIR/loop.sh")"
+select_frontier() { printf '01-alpha\n'; }
+printf 'beside itself: [%s]\n' "$(loop__next_ticket 01-alpha)"
+printf 'beside beta:   [%s]\n' "$(loop__next_ticket 02-beta)"
+ASK
+  pack_run ". '$script'"
+  assert_success
+  assert_output_contains "beside itself: []"
+  assert_output_contains "beside beta:   [01-alpha]"
+}
+
 @test "two tickets with disjoint write-surfaces are ground at the same time" {
   use_tickets 01-alpha 02-beta
   set_config MAX_PARALLEL 2
