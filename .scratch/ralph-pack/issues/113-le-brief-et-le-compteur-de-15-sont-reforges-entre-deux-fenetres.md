@@ -1,14 +1,71 @@
 # 113 — Le brief et le compteur de [15] sont reforgés entre deux fenêtres
 
-**What to build:** Que les deux objets que le run crée dans son atelier de leçons **après** le sceau de [81] ne soient plus des fichiers qu'un process peut réécrire entre deux sessions : `brief.<id>`, ce que le gate a dit de la tentative précédente, inliné dans le prompt de la suivante ([14]), et `capability.seen`, le compteur qui décide qu'une capacité est récurrente ([15]). Aujourd'hui [83] les tient par la **fenêtre** d'une session : un recensement pris avant le spawn, comparé juste après. Ce qu'un survivant d'une session précédente écrit **entre** deux fenêtres, aucun recensement ne le voit, et l'itération suivante prend sa forge pour la ligne de base.
+**What to build:** Que les deux objets que le run crée dans son atelier de leçons **après** le sceau de [81] ne soient plus **des fichiers** : `brief.<id>`, ce que le gate a dit de la tentative précédente, inliné dans le prompt de la suivante ([14]), et `capability.seen`, le compteur qui décide qu'une capacité est récurrente ([15]). Ils deviennent un état que le **pilote** tient en mémoire et que chaque itération hérite au fork, comme l'index de [112]. Une itération ne rend que ce qu'elle a produit (son brief, son observation) par la réponse de [98], et le pilote l'applique au `loop__finish`. Le recensement de [83] n'a alors plus d'objet et se retire avec sa raison. Enfin, un ticket en vol se heurte à lui-même, pour que la tentative suivante ne parte qu'une fois posé le brief de la précédente. Aujourd'hui [83] tient les deux objets par la **fenêtre** d'une session. Ce qu'un survivant écrit **entre** deux fenêtres, l'itération suivante le prend pour sa ligne de base (mesuré : P6 et P7).
 
-**Blocked by:** 112
+**Blocked by:** None
 
-**Write-surface:** à fixer au tri. Pressentie : `.claude/lib/retro.sh`, `.claude/lib/capability.sh`, `.claude/loop.sh`, `test/retro.bats`, `test/capability.bats`, `test/canary.bats`, `test/mutate.sh`, `docs/frontiere-de-confiance.md`
+**Write-surface:** `.claude/lib/retro.sh`, `.claude/lib/capability.sh`, `.claude/lib/concurrency.sh`, `.claude/lib/gate.sh`, `.claude/loop.sh`, `test/retro.bats`, `test/capability.bats`, `test/concurrency.bats`, `test/gate.bats`, `test/canary.bats`, `test/helpers/harness.bash`, `test/mutate.sh`, `docs/frontiere-de-confiance.md`
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 
-- [ ] À écrire au tri. Ce que la mesure exige déjà : le prompt d'une livraison ne porte pas le brief d'un survivant qui l'**écrit après la fenêtre** de la session qui l'a planté, à `MAX_PARALLEL=1`, témoin appairé compris.
+AC écrits au tri du 27/11/2026 (voir le dernier commentaire). Les mesures citées sont celles de `../sondes/triage-113/` (README à côté), sur `main` à `e2c5ff6`.
+
+- [ ] **Le brief est un état du pilote, jamais un fichier du run.**
+  - **Où il vit.** Les briefs du run sont dans une variable non exportée du pilote, une entrée par ticket, héritée au fork. La clé est l'id, nettoyé comme `retro__brief_path` le fait aujourd'hui (ou mieux).
+  - **Comment il se lit.** `retro_brief` lit la copie héritée par expansion (`proc_lines`/`proc_split`), sans heredoc ni here-string. Le recensement de [114] le tient (`test/gate.bats`). `brief.<id>` et `brief.<id>.next` disparaissent.
+  - **Ce qui reste de [14].** Le brief est borné par `RETRO_BRIEF_MAX_LINES` au rendu, et ce qui est retiré est compté dans le prompt. Il est indexé par ticket et jeté dès que le ticket cesse de bouger. Un brief vide ne remplace pas le précédent (c'est le repli `[ -s "$path.next" ]` d'aujourd'hui).
+  - **Mesuré (P6)** : le prompt de la livraison de 02-beta, un ticket jamais tenté, porte le brief qu'un survivant a écrit pendant le rétro de l'itération 1. Run `0`, aucun mot. Témoin appairé (P6t) : aucun bloc.
+- [ ] **Une itération rend son brief, pas l'état.**
+  - **Ce que fait l'itération.** `retro_keep_brief` assemble comme aujourd'hui le texte des branches rouges depuis la copie du reçu, puis le confie à l'itération au lieu de l'écrire.
+  - **L'enregistrement.** `loop__answer` porte un enregistrement `brief` **à chaque réponse** : le texte, ou `none`. Tout chemin qui répond passe par `loop__answer` (`pilot-gone`, `iteration-lost`, la réponse ordinaire ; vérifié au tri), donc la clé y est toujours.
+  - **L'encodage.** Le texte est multi-ligne et `loop__record` aplatit : il passe **échappé** dans une seule valeur. D'abord `\` → `\\`, puis saut de ligne → `\n`, tabulation → `\t`, retour chariot → `\r`. Il reste échappé dans l'état du pilote et n'est décodé qu'au rendu. Le décodage est testé sur un texte qui porte un `\`, un `\n` littéral, une tabulation et un `\c` (que `printf '%b'` interprète, si c'est l'outil choisi).
+  - **Le refus.** `loop__finish` accepte `brief` **une fois**. Un second rend la réponse forgée, avec le même refus que `lesson` ([112]).
+  - **Ce que le pilote en fait**, selon l'enregistrement `action` qu'il lit déjà : `retry:*` avec un texte, il le pose ; `retry:*` avec `none`, l'ancien reste ; toute autre action, il jette.
+  - **Écarté** : une clé répétable (`brief-line`, comme `drift`). Un étranger y ajouterait des lignes sans doublon détectable.
+- [ ] **L'observation de capacité est un état du pilote.**
+  - **Où elle vit.** Les observations du run (`kind/name`, une par ligne) sont dans une variable non exportée du pilote, héritée au fork. `capability.seen` disparaît.
+  - **Comment elle se compte.** `capability__seen` compte la copie héritée **plus** l'observation de cette itération. L'observation est posée par `capability_review`, dans le shell de l'itération. `capability_bar` ne peut pas la poser : il est appelé dans `$( )`, où une affectation meurt. `retro_run` est appelé directement par `loop__iterate`, et `capability_review` directement par `retro_run` (vérifié au tri).
+  - **L'enregistrement.** `loop__answer` porte `sighting` à chaque réponse (`kind name`, ou `none`, aucun champ vide). `loop__finish` l'accepte une fois et le pilote l'ajoute.
+  - **Le commentaire de `capability__seen`** (« append-only … the cheapest thing in this pack that two writers cannot corrupt ») est réécrit : il n'y a plus qu'un écrivain.
+  - **Mesuré (P7)** : une ligne `skill/migrations` appendée pendant le rétro ouvre `02-capability-skill-migrations` sur le puits humain. Run `0`, rien sur l'atelier. Témoin appairé (P7t) : *« counted, not proposed: … 1/2 sighting(s) in one run »*, rien d'ouvert.
+- [ ] **Un ticket en vol se heurte à lui-même.**
+  - **Le changement.** `concurrency_clashes` répond « heurt » quand le candidat est déjà en vol, au lieu de le sauter. C'est la ligne `[ "$other" != "$ticket" ] || continue`, là depuis [13] (`6f076cf`), et aucun test ne la vise. La tentative suivante d'un ticket ne part donc qu'une fois la précédente moissonnée et son brief posé, quel que soit `MAX_PARALLEL`. Une frontière dont le seul candidat est en vol attend (`loop__reap 1`), comme pour tout heurt.
+  - **Lu, et sondé au niveau du module (P8)**, pas en run réel. Dans l'itération, `failures_handle` rend le ticket avant les scans de dérive, `retro_keep_brief` et la réponse. Au-dessus de `CONCURRENCY_CAP=1`, un frère qui finit dans cette queue fait relire la frontière, et le ticket rendu repart pendant que sa première tentative est encore en vol.
+  - **Tests.** Un test de module (le candidat contre lui-même en vol). Un test de run à `MAX_PARALLEL=2` si le livreur trouve une forme déterministe pour tenir l'itération dans sa queue ; sinon, le ticket dit pourquoi.
+- [ ] **Le recensement de [83] se retire avec sa raison.**
+  - **Le code qui part** : `retro_hold_state`, `retro_state_note`, `retro__state_census`, `retro__state_digest`, `RETRO__STATE_HELD*`, et leurs deux appels dans `loop__iterate`. Avec eux, `gate_witness_paths` (`gate.sh`), dont `retro__state_census` est le seul appelant, et le test de `test/gate.bats` « the seal says what it covers, and says when it covers nothing ».
+  - **L'en-tête de `retro.sh`**, de « What holds them is the window and not a name » à « And never above `MAX_PARALLEL=1` », est réécrit. Il dit ce qui reste à la racine de `ralph-retro.*` : `capability.witness` sous le sceau, `records.guard` au recensement des gardes de [85], les `session.*` du rétro. Et il pose la **contrainte** : un objet que le pack rangera là demain arrive avec sa propre garde, parce que rien ne le tient par défaut.
+  - **Les tests de [83]** sont réécrits sur la nouvelle forme ou retirés avec la raison. Côté `test/retro.bats` : la session qui écrit `brief.02-beta`, « the same run with the lesson workspace left alone says nothing about it », « a file a session put in the lesson workspace is removed, and named above MAX_PARALLEL=1 », « the iteration answers for what the run's seal cannot cover, and for nothing else ». Côté `test/capability.bats` : « a sighting a session wrote does not cross the bar ». Une forge écrite **pendant** la fenêtre n'atteint plus rien elle non plus, et c'est ce qu'ils assertent désormais : aucun prompt, aucune proposition.
+  - **Les entrées « 83 … » de `test/mutate.sh`** (l. ~6463–6530 à `e2c5ff6`) sortent VACUOUS par construction. Les mesurer, puis les retirer avec la raison (piège de [97]).
+- [ ] **Mesuré par des runs entiers**, à `MAX_PARALLEL=1` puis `2`, avec le témoin appairé du même run.
+  - **Le survivant** est planté par la première livraison et **ajoute tant que sa marque manque**. Il est daté par `claude.calls/3`, le rétro de l'itération 1, et non par `LEARNINGS.md`, que le pilote écrit au `loop__finish` depuis [112].
+  - **Les cibles** : `brief.<id>` d'un ticket jamais tenté, `brief.<id>` d'un ticket qui sera retenté (le brief honnête doit arriver, le forgé non), et `capability.seen`.
+  - **Ce qu'on asserte** : aucun prompt ne porte la marque, aucune proposition n'est ouverte, et le témoin appairé dit ce que P6t et P7t disent.
+  - **Un relevé dérivé**, comme [112] : le survivant relève tout fichier de `$TMPDIR` qui porte le texte du brief du run ou la ligne `kind/name` de son observation. Ce qu'il trouve et qui n'est pas l'un des deux objets (un fichier du gate dont le brief est tiré, par exemple) est mesuré et écrit, pas supposé. Piège de [111] : un parcours de tout `$TMPDIR` est lent. Ici il n'a pas de fenêtre courte à battre, puisque l'état vit toute la nuit, mais le dire.
+- [ ] **Les phrases du pack disent vrai.**
+  - (1) « the brief is kept and the counter is appended after the gate » et « nothing in this pack writes there while a session runs » (`retro.sh`, `loop.sh` l. ~995 et ~1065, le tableau) partent avec le recensement.
+  - (2) Le commentaire de `retro_keep_brief` dit où va le texte.
+  - (3) L'en-tête de `capability.sh` (« The counter is per run, in the retro's own workspace: a `$TMPDIR` directory under a `mktemp` name the pilot never exports ») dit que c'est une variable du pilote. La limite « across runs there is no memory » reste.
+  - (4) Le commentaire de `retro_open` dans `loop.sh` (« The workspace beside it — the brief, the records' guard, the retro's own session — is in `$TMPDIR` … ») ne cite plus le brief.
+- [ ] **Le coût, écrit et pas découvert.**
+  - **Au-dessus de `MAX_PARALLEL=1`**, deux observations de deux itérations en vol en même temps ne se comptent pas l'une l'autre, puisque chacune hérite de ce que le pilote avait posé à son fork. La branche `recurrent` attend une observation de plus, ou la nuit suivante. Aujourd'hui l'ajout au fichier les compte toutes les deux. C'est le prix : une proposition remise, jamais une proposition forgée.
+  - **Une itération qui meurt sans répondre** (`iteration-lost`), ou dont la réponse est refusée (`answer-refused`), ne pose ni brief ni observation. La tentative suivante redécouvre. Le tableau l'écrit.
+- [ ] **Une entrée de `test/mutate.sh` par garantie** :
+  - une lecture du brief remise sur un fichier (`retro_brief` qui lit `brief.<id>`) ;
+  - le compteur remis sur un fichier (`capability__seen` qui appende à `capability.seen` et le compte) ;
+  - un second `brief` accepté, puis un second `sighting` accepté ;
+  - `brief`, puis `sighting`, écrit seulement quand il y a quelque chose à dire ;
+  - le pilote qui pose le brief sans lire `action` (un brief porté au-delà de la tentative qu'il décrit) ;
+  - l'échappement retiré (le brief aplati sur une ligne) ;
+  - le saut de soi-même remis dans `concurrency_clashes`.
+
+  Les entrées « 14 … » du brief (l. ~3037–3060) sont relues. Celles qui visent `retro__brief_path` changent de cible avec la garantie qu'elles portent (« keyed by ticket »).
+- [ ] **Le tableau** (`docs/frontiere-de-confiance.md`, lignes à `e2c5ff6`) est relu et réécrit sur ce qui change :
+  - l. 74, « Ce qu'une session apprend de la tentative précédente du même ticket » : le brief n'a plus de nom, et la fenêtre de [83] tombe avec son aveu au-dessus de `MAX_PARALLEL=1`. « Il vit dans le même répertoire secret que la copie de l'index » est faux depuis [112] et part. « À `MAX_PARALLEL=1` cette clé n'est pas observable » est relu contre le heurt avec soi-même ;
+  - l. 75, « Une capacité n'apparaît pas pendant un run AFK » : le compteur est une variable du pilote, avec le coût au-dessus de 1 ;
+  - l. 67, « … pour s'en servir de témoin » : le paragraphe de [83] (« ce qui le ferme n'est pas le sceau — c'est la fenêtre ») est retiré avec sa raison, et ce qui reste à la racine de `ralph-retro.*` est dit ;
+  - l. 68, « Ce qu'une itération rend au pilote » : `brief` et `sighting`, chacun écrit à chaque réponse.
+- [ ] `bash test/run.sh` et `bash test/mutate.sh` verts. Baseline à `e2c5ff6` (code de [114]) : **1171/0/6 skips · 1286/0**.
 
 ## Comments
 
@@ -35,3 +92,12 @@
 - **Contraintes laissées par la livraison de [114] (26/11/2026)**, à lire avant le tri :
   - **Le rendu du brief n'a plus de heredoc** : `loop__prompt_brief` imprime son bloc par `printf '%s\n'`, un argument par ligne, comme les cinq prompts. Ce qui reste nommé sur ce chemin, c'est la **source** du brief (`brief.<id>`, lu par `retro_brief`) : c'est l'objet de ce ticket, et [114] n'y a pas touché.
   - **Un recensement refuse tout heredoc sur le chemin d'un prompt** (`test/gate.bats`, « no function that renders the prompt of a session makes a heredoc ») : racines = ce qui produit le premier argument de chaque `session_spawn`, puis tout ce qu'elles appellent. `retro_brief` et ce qu'il appelle y sont : une lecture du brief réécrite avec un `while read … <<X`, ou un rendu par `cat <<X`, rougit. Le compteur de capacités (`capability.seen`) n'est **pas** sur ce chemin (`capability_review` part après la session du rétro), donc rien de [114] ne le tient.
+
+- **Tri du 27/11/2026 : `ready-for-agent`, décision de Philippe.** Il a pris les trois options recommandées : les deux objets en état du pilote, le recensement de [83] retiré avec sa raison, le heurt avec soi-même intégré ici plutôt qu'écrit comme coût ou ouvert en [115]. Le tri a relu le code contre `main` à `e2c5ff6` (code de [114]). Sonde neuve : `../sondes/triage-113/q1-entre-deux-fenetres.bats` (README à côté), environ 12 s par cas de run.
+  - **P6 reproduit sur le code de [114]** : [112], [111] et [114] n'ont pas touché la source du brief. Le survivant écrit `brief.02-beta` **deux fois**. `retro_drop_brief 02-beta` le retire quand 02-beta est résolu, il le remet, et le run ne dit rien non plus.
+  - **P7 est la mesure qui manquait.** Une ligne suffit, aucun modèle n'a à obéir à quoi que ce soit : le pack ouvre lui-même le ticket du puits humain sur une ligne qu'il n'a pas écrite.
+  - **La question « un même ticket n'est jamais en vol deux fois », vérifiée : faux au-dessus de 1.** À `CONCURRENCY_CAP=1`, le pilote bloque dans `loop__reap 1` jusqu'à ce que l'itération soit moissonnée. La tentative suivante part donc après `loop__finish`, et un brief tenu par le pilote lui arrive toujours. Au-dessus, P8 et la queue de `loop__iterate` après `failures_handle` (voir l'AC). Ce que ça coûte déjà aujourd'hui : une tentative partie avant `retro_keep_brief` n'a pas de brief. D'où l'AC du heurt.
+  - **La datation a changé.** Depuis [112], `LEARNINGS.md` est écrit par le pilote au `loop__finish`, une fois l'itération finie, et non plus pendant son rétro. Un survivant daté par lui écrit plus tard que ne le dit la sonde de [112]. Dater par `claude.calls/3`.
+  - **Ce qui reste à la racine de `ralph-retro.*` après ce ticket** : `capability.witness` (sous le sceau, `gate_witness_note`), `records.guard` (recensement des gardes de [85], repris d'un détenteur mort par `state_guard_take`), et les `session.*` du rétro (des répertoires, que le recensement de [83] ne regardait pas). Plus rien là n'est lu par un prompt ni ne décide d'une proposition.
+  - **Question 4 (ce qu'hérite le ticket suivant)** : un objet que le pack rangera demain dans `ralph-retro.*` n'est tenu par rien par défaut, puisque le filet dérivé de [83] part. La contrainte est dans l'en-tête de `retro.sh` et au tableau (AC).
+  - **Question 5 (ce qu'une session peut écrire que rien ne vérifie)** : le **texte** du brief, écrit par une lentille qui citait le diff d'une session. Même exposition qu'avant, même neutralisation de bloc. Et `kind`/`name` d'une observation, écrits par le rétro, validés par `capability_is_kind` et `capability__name`, puis aplatis par `loop__record`. Le canal de réponse n'est tenu que par l'itération ([98]).
