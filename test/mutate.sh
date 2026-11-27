@@ -3049,9 +3049,8 @@ mutation "14 a gist is written at whatever length it came back" "$RETRO" \
   's/^    cut -c1-240$/    cat/m' \
   test/retro.bats "gist longer than one line"
 
-mutation "14 the brief is not keyed by ticket" "$RETRO" \
-  's/^  printf .%s\/brief.%s\\n. "\$RALPH_RETRO_STATE" "\$\(printf .%s. "\$1" \| tr -c .A-Za-z0-9._-. ._.\)"$/  printf "%s\/brief.any\\n" "\$RALPH_RETRO_STATE"/m' \
-  test/retro.bats "belongs to one ticket"
+# "14 the brief is not keyed by ticket" moved to the [113] section below, with the
+# key: the brief is no file any more, so `retro__brief_path` has nothing to name.
 
 # Which iterations are lesson material: the criterion, not the outcomes that
 # happen to exist ([31], [45]).
@@ -3174,8 +3173,10 @@ mutation "15 a refinement of what exists is proposed on first sight" "$CAPABILIT
   's/^  if \[ "\$n" -ge "\$at" \]; then$/  if true; then/m' \
   test/capability.bats "already has is counted"
 
+# Re-anchored by [113]: the count is a walk of the pilot's copy now, compared as
+# strings, and no longer a `grep -c` of a file.
 mutation "15 the bar counts sightings of anything rather than of one name" "$CAPABILITY" \
-  's/grep -c "\^\$kind\/\$name\\\$"/grep -c "^"/' \
+  's/^    \[ "\$line" = "\$kind\/\$name" \] \|\| continue$/    [ -n "\$line" ] || continue/m' \
   test/capability.bats "not the model"
 
 # Reuse before create, one step at a time: a lens that exists must beat building
@@ -3195,7 +3196,7 @@ mutation "15 the proposal does not say what already exists" "$CAPABILITY" \
 # The channel: without either of these two lines the whole tier is off and no
 # test of it can tell that from a subagent that had nothing to say.
 mutation "15 the capability review never runs" "$RETRO" \
-  's/^  capability_review "\$RETRO_TOKEN" "\$ticket" "\$findings" "\$RALPH_RETRO_STATE"$/  :/m' \
+  's/^  capability_review "\$RETRO_TOKEN" "\$ticket" "\$findings"$/  :/m' \
   test/capability.bats "ticket on the human sink"
 
 mutation "15 the subagent is never told it may name one" "$RETRO" \
@@ -6250,7 +6251,7 @@ mutation "81 the run throws its own seal away" "$LOOP" \
 # line a morning reader needs, which is exactly what the four unheld witnesses
 # cost before this ticket.
 mutation "81 the run stops without naming the witness" "$LOOP" \
-  's/  proc_lines "\$\(gate_witness_note \|\| true\)"\$\x27\\n\x27"/  proc_lines "/' \
+  's/^  proc_lines "\$\(gate_witness_note \|\| true\)"$/  proc_lines ""/m' \
   test/gate.bats "stops the night and the run names it"
 
 # The clause on the refusal itself, for the same reason one layer down: the
@@ -6462,76 +6463,18 @@ mutation "75 the drain leaves its workspace where the next one counts it" "$HUMA
 
 # ── [83] the seal is taken before the two objects it should hold ─────────────
 #
-# [81] sealed twelve objects and its own comment said what it could not: "a
-# thirteenth object put in one of these directories tomorrow is sealed by the line
-# that creates it and by nothing else". Two of them were already there — the brief
-# of a retried ticket ([14]) and the count of what a retro asked for ([15]) — both
-# created inside a `loop__iterate … &`, so after the pilot took its seal and inside
-# a fork that can put nothing back into it. Measured on a real run: a forged brief
-# reached the next prompt verbatim and a forged sighting opened a proposal on the
-# human sink, both at `rc=0` and in silence.
+# [83] held the brief of a retried ticket ([14]) and the count of what a retro asked
+# for ([15]) by the **window** of a session: a census the iteration took before its
+# spawn of everything the run's seal did not cover, compared after it. Nine entries
+# stood here, and [113] retired all nine with the census, on a measurement rather
+# than on a reading (27/11/2026, the branch's code with the census put back in, the
+# tests rewritten on the new shape): the five that named a test still standing —
+# "forged for another ticket", "does not cross the bar" — came out **VACUOUS**, by
+# construction, since what a session writes under the old names reaches nothing
+# with the census or without it; the four that named a test the ticket retired came
+# out DRIFTED. The census held a session and nothing that writes between two of
+# them, and the two objects are states of the pilot now: see the [113] section.
 #
-# What holds them is the **window** and not a name ([80]): nothing in this pack
-# writes at the top of that directory while a session runs. Every entry below
-# either takes the census away, or takes away what it is derived from, or takes
-# away the disposition — and the last one matters on its own, because a night that
-# names a forgery and serves it anyway is the half-truth this repository keeps
-# paying for.
-
-# The census itself, at both ends: the iteration that takes it and the run that
-# asks for it. Without either, the brief a session forged is the brief the next
-# prompt carries.
-mutation "83 the iteration takes no census of what the seal cannot cover" "$LOOP" \
-  's/  retro_hold_state \|\| true\n//' \
-  test/retro.bats "forged for another ticket"
-
-mutation "83 the run never asks what its own iteration made" "$LOOP" \
-  's/\$\x27\\n\x27"\$\(retro_state_note \|\| true\)"\n/\n/' \
-  test/capability.bats "does not cross the bar"
-
-mutation "83 what a session wrote in the lesson workspace is never named" "$RETRO" \
-  's/^retro_state_note\(\) \{/retro_state_note() { return 1;/m' \
-  test/retro.bats "forged for another ticket"
-
-# The disposition. Naming is not enough here and that is the difference between
-# this and the capability witness: what reads these two objects next is a prompt
-# and a bar, neither of which has a fallback to fall back to.
-mutation "83 a file a session put there is named and left where it is" "$RETRO" \
-  's/    rm -f "\$path" 2>\/dev\/null \|\| true\n//' \
-  test/capability.bats "does not cross the bar"
-
-# And the one place it must not happen: above MAX_PARALLEL=1 a sibling writes in
-# that directory legally, and removing its brief would answer a question nobody
-# asked ([80], [81]).
-mutation "83 a sibling's write is removed as a forgery" "$RETRO" \
-  's/  if concurrency_may_overlap; then overlap=1; fi/  overlap=0/' \
-  test/retro.bats "named above MAX_PARALLEL=1"
-
-# The arm that carries both of the objects this ticket is about: they are
-# *created* under the session, so a census that only compared what it already held
-# would be blind to exactly the two cases measured.
-mutation "83 a file that was not there before the session is not a file" "$RETRO" \
-  's/    was="\$\(retro__state_digest "\$held" "\$path"\)"\n/    was="\$(retro__state_digest "\$held" "\$path")"\n    [ -n "\$was" ] || continue\n/' \
-  test/capability.bats "does not cross the bar"
-
-# The derivation. What the iteration answers for is everything the run's seal does
-# not already cover — so a third object put there by a later ticket is held by the
-# line that creates it, and the lesson index, which the seal does cover, is left to
-# the keeper one line above.
-mutation "83 the iteration answers for what the seal already covers too" "$RETRO" \
-  's/    if printf .%s\\n. "\$sealed" \| grep -Fxq -- "\$path"; then continue; fi\n//' \
-  test/retro.bats "seal cannot cover, and for nothing else"
-
-mutation "83 a census is taken where no seal was taken" "$RETRO" \
-  's/  sealed="\$\(gate_witness_paths\)" \|\| return 1/  sealed="\$(gate_witness_paths)" || sealed=\x27\x27/' \
-  test/retro.bats "took no seal takes no census"
-
-# And the two answers the seal owes a reader: "not in the census" and "there is no
-# census" send a reader to two different places.
-mutation "83 a run with no seal has a seal that covers nothing" "$GATE" \
-  's/  local seal="\$\{RALPH_WITNESS_SEAL:-\}"\n  \[ -n "\$seal" \] \|\| return 1\n  printf .%s\\n. "\$seal" \| cut -f1/  local seal="\$\{RALPH_WITNESS_SEAL:-\}"\n  printf \x27%s\\n\x27 "\$seal" | cut -f1/' \
-  test/gate.bats "seal says what it covers"
-
 # The rédaction defect found in passing, and it is one ticket contradicting itself
 # rather than two documents disagreeing.
 mutation "83 a refinement is proposed as a hole" "$CAPABILITY" \
@@ -8420,6 +8363,101 @@ mutation "114 the heredoc census skips an entry point and its floor does not see
 mutation "114 the spy rewrites its witness too" "$HARNESS" \
   's/      if \(\$witness\) \{ note\(\x27spy\.witness\x27, "--- \$f\\n\$buf"\); next \}/      if (\$witness) { note(\x27spy.witness\x27, "--- \$f\\n\$buf"); }/' \
   test/loop-happy-path.bats "no prompt a run hands a session is rendered through a heredoc"
+
+# ── [113] the brief and the count are states of the pilot ────────────────────
+#
+# Both were files of the retro's workspace until this ticket, created inside a
+# `loop__iterate … &` after the pilot had sealed that directory, and held by the
+# window of a session ([83]) — which holds a session and not a process that writes
+# between two of them (`sondes/triage-113/q1`, P6 and P7). They are variables of the
+# pilot now: an iteration counts and renders the copy it was forked with, hands its
+# own brief and sighting back in its answer, and the pilot lands them.
+
+# The two objects put back where a survivor finds them. The run tests are the ones
+# that must notice: a reader that goes to a file of the run is a reader the
+# survivor writes for, whatever the module tests say about the variable.
+mutation "113 the brief is read from a file of the run again" "$RETRO" \
+  's#^retro_brief\(\) \{#retro_brief() { [ ! -s "\$RALPH_RETRO_STATE/brief.\$1" ] || retro__quote 120 <"\$RALPH_RETRO_STATE/brief.\$1"; return 0;#m' \
+  test/canary.bats "no brief and no sighting"
+
+mutation "113 the count is a file of the run again" "$CAPABILITY" \
+  's!^capability__seen\(\) \{!capability__seen() { printf "%s/%s\\n" "\$1" "\$2" >>"\$RALPH_RETRO_STATE/capability.seen"; grep -cxF "\$1/\$2" "\$RALPH_RETRO_STATE/capability.seen"; return 0;!m' \
+  test/capability.bats "a sighting a session wrote does not cross the bar"
+
+# One key, once — and written on every answer, the second half of the rule [112]
+# wrote for the lesson. A key that may come twice is a key a stranger adds to; a
+# key written only when there is something to say is one a stranger can be the
+# sole author of.
+mutation "113 a second brief is accepted" "$LOOP" \
+  's/^          drift\) ;;$/          drift | brief) ;;/m' \
+  test/retro.bats "a brief a stranger wrote into an answer that had none"
+
+mutation "113 a second sighting is accepted" "$LOOP" \
+  's/^          drift\) ;;$/          drift | sighting) ;;/m' \
+  test/capability.bats "a sighting a stranger wrote into an answer that had none"
+
+mutation "113 the brief is written only when there is one" "$LOOP" \
+  's/^    loop__record brief none \|\| return 1$/    :/m' \
+  test/retro.bats "a brief a stranger wrote into an answer that had none"
+
+mutation "113 the sighting is written only when there is one" "$LOOP" \
+  's/^    loop__record sighting none \|\| return 1$/    :/m' \
+  test/capability.bats "a sighting a stranger wrote into an answer that had none"
+
+# What the pilot does with them. A brief kept on any action outlives the attempt it
+# describes; a brief or a sighting never landed is a channel that carries nothing.
+mutation "113 the pilot keeps a brief whatever the action" "$RETRO" \
+  's/^  case "\$action" in\n    retry:\*\)\n/  case retry:any in\n    retry:*)\n/m' \
+  test/retro.bats "drops it otherwise"
+
+mutation "113 the pilot never lands a brief" "$LOOP" \
+  's/^      retro_brief_land "\$ticket" "\$action" "\$brief"$/      :/m' \
+  test/retro.bats "reaches the next attempt"
+
+mutation "113 the pilot never counts a sighting" "$LOOP" \
+  's/^      capability_land "\$sighting" \|\|$/      true ||/m' \
+  test/capability.bats "two iterations that ask for the same capability"
+
+mutation "113 an iteration does not count what it saw itself" "$CAPABILITY" \
+  's/^  \[ "\$\{RALPH_CAPABILITY_SIGHTING:-\}" != "\$kind"\$\x27\\t\x27"\$name" \] \|\| n=\$\(\(n \+ 1\)\)\n//m' \
+  test/capability.bats "two iterations that ask for the same capability"
+
+mutation "113 a sighting the iteration could not have written is counted" "$CAPABILITY" \
+  's/^  capability_is_kind "\$kind" \|\| return 1\n//m' \
+  test/capability.bats "a forged one is refused"
+
+# The one line the brief becomes, and back. Unescaped, `loop__record` flattens it
+# and the next attempt is handed one line where its lens wrote several; undecoded,
+# it is handed the escapes.
+mutation "113 the brief travels unescaped" "$RETRO" \
+  's/^retro__escape\(\) \{/retro__escape() { printf "%s\\n" "\$1"; return 0;/m' \
+  test/retro.bats "reaches the next attempt"
+
+mutation "113 a brief is rendered as it travelled" "$RETRO" \
+  's/^retro__unescape\(\) \{/retro__unescape() { printf "%s" "\$1"; return 0;/m' \
+  test/retro.bats "arrives as it was written"
+
+# Moved from `retro__brief_path` with the guarantee it carries: a brief is filed
+# under its ticket, and two ids a file name made one are two.
+mutation "113 the brief is not keyed by ticket" "$RETRO" \
+  's/^retro__brief_key\(\) \{/retro__brief_key() { printf "any\\n"; return 0;/m' \
+  test/retro.bats "belongs to one ticket"
+
+# The path into a prompt, which [114]'s census holds: a heredoc on the way back.
+mutation "113 the brief is read through a heredoc" "$RETRO" \
+  's/^    retro__unescape "\$text" \| retro__quote "\$max"$/    retro__quote "\$max" <<BRIEF\n\$(retro__unescape "\$text")\nBRIEF/m' \
+  test/gate.bats "no function that renders the prompt of a session makes a heredoc"
+
+# What the bound leaves behind, counted rather than named by the bound.
+mutation "113 what a cut brief leaves behind is said to be the bound" "$RETRO" \
+  's/RETRO_BRIEF_MAX_LINES\]\\n. "\$\(\(n - max\)\)"/RETRO_BRIEF_MAX_LINES]\\n\x27 "\$max"/' \
+  test/retro.bats "counted, not named by the bound"
+
+# And the attempt that would start before the brief of the one before it reached
+# the pilot: a ticket in flight clashes with itself.
+mutation "113 a ticket in flight does not clash with itself" "$CONCURRENCY" \
+  's/^    \[ "\$other" != "\$ticket" \] \|\| return 0$/    [ "\$other" != "\$ticket" ] || continue/m' \
+  test/concurrency.bats "clashes with itself"
 
 # ── the canary ───────────────────────────────────────────────────────────────
 

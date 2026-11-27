@@ -210,6 +210,17 @@ concurrency__say_once() {
 # in its own tree. In a worktree that costs the overflowing iteration its own gate
 # and leaves the other one alone, which is the containment; without the worktree it
 # would be the cross-escalation [05] described.
+#
+# **And a ticket in flight clashes with itself** ([113]), which it did not do from
+# [13] on: the line skipped it, and no test looked. A ticket is in flight and on
+# the frontier at once on one path — the failure policy gives it back
+# (`tracker_unclaim`) before its iteration has finished, ahead of the drift scans,
+# the brief and the answer — so above a cap of one, a sibling that finished in
+# that tail sent the pilot back to a frontier that held it again, and a second
+# attempt started while the first was still running. That attempt was handed no
+# brief: what the gate said about the first is the first one's answer, and the
+# pilot had not read it yet. Waiting costs a slot for the length of a tail; the
+# next attempt then starts once `loop__finish` has kept the brief of the one before.
 concurrency_clashes() {
   local ticket="$1" others="$2" mine other entry theirs
   # Nothing in flight is nothing to clash with, and asking the questions below
@@ -228,7 +239,7 @@ concurrency_clashes() {
 
   for other in $others; do
     [ -n "$other" ] || continue
-    [ "$other" != "$ticket" ] || continue
+    [ "$other" != "$ticket" ] || return 0
     theirs="$(gate_write_surface "$other")" || return 0
     [ -n "$theirs" ] || return 0
     proc_lines "$mine"

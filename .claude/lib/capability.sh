@@ -59,11 +59,23 @@
 # on a sentence in a prompt — which is what `docs/frontiere-de-confiance.md`
 # exists to refuse.
 #
-# The counter is **per run**, in the retro's own workspace: a `$TMPDIR` directory
-# under a `mktemp` name the pilot never exports ([14], [30], [40]). Across runs
-# there is no memory, and that is the price of not putting the file in the tree
-# where the sessions being counted could write it. Written down rather than
-# implied, like the brief's own per-run limit.
+# The counter is **per run**, and it is a variable of the pilot ([113]): the
+# sightings this run counted, `kind/name` one per line, inherited by every
+# iteration at the fork. An iteration counts its copy plus its own sighting, and
+# hands that sighting back in its answer ([98]) for the pilot to add. Until [113] it
+# was `capability.seen` in the retro's workspace, a `$TMPDIR` directory under a
+# `mktemp` name the pilot never exports — and one line that a process the first
+# delivery session left behind appended there, between two sessions, opened a
+# proposal on the human sink at `rc=0` (measured, `sondes/triage-113/q1`, P7).
+# Across runs there is no memory, and that is the price of not putting the count
+# in the tree where the sessions being counted could write it. Written down rather
+# than implied, like the brief's own per-run limit.
+#
+# **And the price of the pilot holding it**, written before it is discovered:
+# above `MAX_PARALLEL=1`, two iterations in flight at the same time do not count
+# each other — each counts what the pilot held when it was forked — so the
+# `recurrent` arm waits for one more sighting, or for the next night, where the
+# file counted both. A proposal deferred, and never a proposal forged.
 #
 # ── reuse before create ──────────────────────────────────────────────────────
 #
@@ -81,10 +93,11 @@
 #   capability_is_kind WORD           is this one of them, as a string and not a pattern
 #   capability_inventory KIND         what already exists: name<TAB>where
 #   capability_covered KIND NAME      does anything of that kind answer for it?
-#   capability_bar KIND NAME DIR      uncovered | recurrent | below-bar n/at
+#   capability_bar KIND NAME          uncovered | recurrent | below-bar n/at
 #   capability_route NAME             extend | reuse | create, with the candidate
 #   capability_prompt TOKEN           the fragment the retro's prompt carries
-#   capability_review TOKEN TICKET STREAM DIR   the whole of it
+#   capability_review TOKEN TICKET FINDINGS   the whole of it, and this iteration's sighting
+#   capability_land SIGHTING          a sighting an iteration answered, counted (pilot)
 #   capability_propose SLUG TITLE     the human-sink ticket, deduplicated (stdin: body)
 #   capability_surfaces               what a fresh `claude` loads as a capability
 #   capability_witness DIR            the run's baseline, before any session exists
@@ -96,6 +109,18 @@
 # step, and only one of the two would be the one the subagent was told about.
 CAPABILITY_TAG='CAPABILITY'
 CAPABILITY_WHY_TAG='CAPABILITY-WHY'
+
+# The sightings this run counted, `kind/name` one per line ([113]). A variable of
+# the pilot, changed by `capability_land` alone from what an iteration answered;
+# an iteration carries the copy it was forked with, and nothing it does to that
+# copy reaches anybody.
+CAPABILITY__SEEN=''
+
+# This iteration's sighting, for the caller to hand to the pilot in the
+# iteration's answer ([98]): `kind<TAB>name`, or empty. Set by `capability_review`,
+# in the iteration's own shell — `capability_bar` cannot set it, because it is
+# called in a `$( )`, where an assignment dies on the way back ([65]).
+RALPH_CAPABILITY_SIGHTING=''
 
 # ── the keys, and the values that would switch this off without saying so ────
 #
@@ -291,33 +316,53 @@ capability_route() {
 
 # ── the bar ──────────────────────────────────────────────────────────────────
 
-# One sighting, counted. Append-only and counted by lines rather than read,
-# incremented and written back: two iterations share this directory above
-# `MAX_PARALLEL=1` ([13]), and a read-modify-write between them loses a sighting
-# in the one case the bar is about. A single short line appended with `>>` is the
-# cheapest thing in this pack that two writers cannot corrupt.
+# How many times this run saw KIND NAME: the sightings this shell's copy carries,
+# plus this iteration's own. Compared as strings, line by line, and never through
+# a pattern — the name came out of a model ([15] on `capability_is_kind`).
+#
+# One writer, and that is what changed ([113]): the count was a file appended with
+# `>>` until then, "the cheapest thing in this pack that two writers cannot
+# corrupt", and a third writer — any process that could glob `$TMPDIR` — appended
+# just as cheaply. The pilot now adds an iteration's sighting when it reads that
+# iteration's answer, one answer after another, so there is nothing left to
+# corrupt and no second writer to share it with.
 capability__seen() {
-  local dir="$1" kind="$2" name="$3" n
-  if [ -z "$dir" ] || [ ! -d "$dir" ]; then
-    printf '0\n'
-    return 0
-  fi
-  printf '%s/%s\n' "$kind" "$name" >>"$dir/capability.seen" 2>/dev/null || true
-  n="$(grep -c "^$kind/$name\$" "$dir/capability.seen" 2>/dev/null | tr -d ' ')" || n=0
-  case "$n" in '' | *[!0-9]*) n=0 ;; esac
+  local kind="$1" name="$2" line n=0
+  proc_lines "$CAPABILITY__SEEN"
+  for line in ${PROC_LINES[@]+"${PROC_LINES[@]}"}; do
+    [ "$line" = "$kind/$name" ] || continue
+    n=$((n + 1))
+  done
+  [ "${RALPH_CAPABILITY_SIGHTING:-}" != "$kind"$'\t'"$name" ] || n=$((n + 1))
   printf '%s\n' "$n"
+  return 0
+}
+
+# One iteration's sighting, counted by the pilot and nowhere else — called by
+# `loop.sh` when it reads an answer it accepts, in its own shell and never in a
+# subshell, because `CAPABILITY__SEEN` has to be the run's and not a copy.
+# SIGHTING is the answer's `kind<TAB>name`. Non-zero, and nothing counted, for one
+# the iteration could not have written: a kind outside the closed set, or a name
+# that is not one word.
+capability_land() {
+  local sighting="$1" kind name
+  [ -n "$sighting" ] || return 0
+  proc_split $'\t' "$sighting" kind name
+  capability_is_kind "$kind" || return 1
+  [ -n "$name" ] && [ "$(capability__name "$name")" = "$name" ] || return 1
+  CAPABILITY__SEEN="$CAPABILITY__SEEN$kind/$name"$'\n'
   return 0
 }
 
 # `uncovered`, `recurrent` or `below-bar <n>/<at>` — the whole of the acceptance
 # criterion, in one place a test can drive without a session.
 capability_bar() {
-  local kind="$1" name="$2" dir="$3" n at="${CAPABILITY_RECUR_AT:-2}"
+  local kind="$1" name="$2" n at="${CAPABILITY_RECUR_AT:-2}"
   if ! capability_covered "$kind" "$name"; then
     printf 'uncovered\n'
     return 0
   fi
-  n="$(capability__seen "$dir" "$kind" "$name")" || n=1
+  n="$(capability__seen "$kind" "$name")" || n=1
   case "$n" in '' | 0 | *[!0-9]*) n=1 ;; esac
   if [ "$n" -ge "$at" ]; then
     printf 'recurrent\n'
@@ -503,9 +548,10 @@ capability__cheapest() {
 # proposal that could not be written must cost a line on the receipt rather than
 # the night.
 capability_review() {
-  local token="$1" ticket="$2" findings="$3" dir="$4"
+  local token="$1" ticket="$2" findings="$3"
   local said why kind name bar route decision candidate where slug id body prc
 
+  RALPH_CAPABILITY_SIGHTING=''
   if [ "${CAPABILITY:-on}" != on ]; then
     receipt_note "the capability review is off (CAPABILITY=off): nothing looked at whether this iteration needed a lens, an agent or a skill this project does not have"
     return 0
@@ -521,11 +567,17 @@ capability_review() {
     return 0
   fi
 
+  # The sighting, set here and before the bar, for two readers: the bar counts it
+  # with the run's copy, and the iteration's answer hands it to the pilot ([113]).
+  # Here, in the iteration's own shell, and not inside `capability_bar`, whose
+  # assignments die in the `$( )` it is called in.
+  RALPH_CAPABILITY_SIGHTING="$kind"$'\t'"$name"
+
   # The bar, before anything is written: an opinion about something that already
   # exists is kept and counted, and it is said out loud rather than dropped —
   # a proposal that never reaches a human and never leaves a trace is
   # indistinguishable from a retro that saw nothing.
-  bar="$(capability_bar "$kind" "$name" "$dir")"
+  bar="$(capability_bar "$kind" "$name")"
   case "$bar" in
     below-bar*)
       receipt_note "the retro asked for a $kind called \`$name\`, which this project already has something for — counted, not proposed: the bar for changing something that exists is $(printf '%s' "$bar" | awk '{ print $2 }') sighting(s) in one run"
