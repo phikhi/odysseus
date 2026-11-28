@@ -4,11 +4,75 @@
 
 **Blocked by:** None
 
-**Write-surface:** à fixer au tri. Pressentie : `.claude/loop.sh`, `.claude/lib/failures.sh`, `.claude/lib/tracker.sh`, `.claude/lib/tracker-local.sh`, `.claude/lib/forge.sh`, `test/failures.bats`, `test/canary.bats`, `test/concurrency.bats`, `test/mutate.sh`, `docs/frontiere-de-confiance.md`
+**Write-surface:** `.claude/loop.sh`, `.claude/lib/tracker.sh`, `.claude/lib/router.sh`, `.claude/lib/failures.sh`, `.claude/lib/gate.sh`, `.claude/lib/concurrency.sh`, `.claude/lib/select.sh`, `.claude/lib/claim.sh`, `.claude/lib/lenses.sh`, `.claude/lib/retro.sh`, `.claude/lib/capability.sh`, `.claude/lib/playthrough.sh`, `test/canary.bats`, `test/failures.bats`, `test/concurrency.bats`, `test/gate.bats`, `test/lenses.bats`, `test/retro.bats`, `test/human-loop.bats`, `test/tracker-local.bats`, `test/tracker-remote.bats`, `test/loop-happy-path.bats`, `test/helpers/harness.bash`, `test/mutate.sh`, `docs/frontiere-de-confiance.md`
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 
-- [ ] À écrire au tri. Ce que la mesure exige déjà : à `MAX_PARALLEL=1`, un `Write-surface:` réécrit entre la fenêtre de 01-alpha et celle de 02-beta ne fait pas passer au scope-guard une écriture hors de la surface que 02-beta déclarait au début du run, et un `Status: resolved` posé sur un ticket jamais tenté ne le ferme pas en silence — témoin appairé compris (`../sondes/passe-28-11/o2-le-ticket-entre-deux-fenetres.bats`, O2t).
+AC écrits au tri du 28/11/2026 (voir le dernier commentaire). Les mesures citées viennent de `../sondes/passe-28-11/` (O2, O3, sur `main` à `52bb470`) et de `../sondes/triage-115/` (Q1, sur `main` à `5ebe9ea`) ; un README est à côté de chacune. Aucune opération d'adaptateur neuve : si le livreur en trouve le besoin, c'est un écart à consigner.
+
+- [ ] **Le tracker que le run juge est épinglé une fois, par le pilote.**
+  - **Quand.** Au départ du run, après le préflight et le balayage de [12], avant la première itération. Une fois par run, jamais reprise.
+  - **Quoi.** Pour chaque ticket : `Status`, `Escalation`, `Failures`, `Blocked by`, `Write-surface` et un `cksum` du corps. C'est la forme de `router__tracker_state` : l'id en dernier, chaque champ aplati.
+  - **Comment.** La lecture passe par le dispatcher (`tracker_ids`, `tracker_field`, `tracker_read_ticket`), donc elle vaut pour tout backend. Elle est **fraîche** : `tracker_cache_prime` avant de lire (piège n° 1 de [73] : une lecture servie par le cache ne voit rien bouger).
+  - **Où.** Dans une variable non exportée du pilote, héritée au fork : le mécanisme de [112]/[113]. Jamais un fichier.
+  - **Couche (DoD 6).** La fonction qui lit l'état d'un ticket devient publique dans `tracker.sh`, et `router.sh` l'appelle au lieu de garder `router__tracker_state` : un second appelant sur un `__` veut dire qu'elle est publique.
+  - **Refus.** Une lecture refusée n'épingle rien. Le run le dit et refuse de moudre, comme `router_pin` depuis [82]. Une épingle n'est jamais un champ vide pris sur un refus.
+  - **L'instantané.** Le pilote tient aussi un **instantané opaque** (`tracker_snapshot`) qui porte l'état épinglé, pour la remise (plus bas).
+  - **Le coût** d'une comparaison (lectures par ticket sur `local`, listings sur un distant) est mesuré et écrit.
+- [ ] **Les décisions lisent l'épingle, jamais le fichier.**
+  - **Le scope-guard** juge contre le `Write-surface:` épinglé (`gate_write_surface`), et la **disjonction** de [13] aussi (`concurrency_clashes`). Mesuré à `MAX_PARALLEL=1`, deux fois sur deux, `scope=green`, fichier hors surface replié, run `0`, aucun mot :
+    - **Q1** : le survivant d'une session réécrit la surface de **son propre** ticket après la restauration de [21], avant la branche `scope` ;
+    - **O2** : le survivant de 01-alpha réécrit celle de 02-beta entre les deux fenêtres.
+
+    Témoins Q1t et O2t : `scope=red`.
+  - **La frontière.** Aucun ticket ne la quitte ni n'y entre sur un `Status:` ou un `Blocked by:` que l'épingle ne porte pas. Mesuré (**O3**) : un `Status: resolved` posé sur un ticket jamais tenté le ferme sans session ni reçu, run `0`, et la sortie ne le nomme jamais.
+  - **Le budget.** Le numéro de tentative et la décision d'escalade viennent du `Failures:` épinglé. Aujourd'hui `attempt` est lu dans le fichier, après la restauration.
+  - **Le canari** « *a session cannot widen its own write-surface* » reçoit son survivant : Q1 en test de run réel, avec le témoin appairé du même run.
+- [ ] **Un prompt est rendu d'une seule lecture, comparée à l'épingle.**
+  - **Les quatre lecteurs du corps** : la livraison (`loop_session_prompt`), la re-découpe (`failures.sh`), la lentille (`lenses.sh` : l'AC sur lequel le juge statue, lu à chaud pendant le gate) et le rétro (`retro.sh`).
+  - **La forme.** Chacun lit le ticket **une fois**, prend le `cksum` de ce qu'il a lu, le compare à l'épingle, et rend le prompt depuis ce même texte. C'est le « digest du lu » de [111] : aucune fenêtre entre le contrôle et le rendu.
+  - **Sur divergence**, le texte n'est pas rendu. Le livreur tranche par lecteur : pas de session sur ce ticket cette nuit pour la livraison ; pour une lentille, une branche qui ne peut pas se porter garante, jamais un vert. La divergence est nommée et remise (plus bas).
+  - **Non mesuré au tri** (lu dans le code). Le test de run réel fait partie de l'AC : un survivant ajoute une marque au corps après la restauration, la marque n'atteint ni le prompt de la lentille ni celui de la livraison suivante, avec le témoin appairé.
+- [ ] **Le pilote connaît ses propres écritures, y compris au-dessus de `MAX_PARALLEL=1`.**
+  - **Avant et après.** Toute écriture de la boucle sur un ticket est **comparée à l'épingle avant**. Cela couvre le claim, l'unclaim, le balayage de [12], le marquage, `Failures`, les notes, la re-découpe et ses enfants, `block_on`, la quarantaine et la renumérotation, les propositions de capacité et le playthrough.
+    - Une divergence est remise avant d'écrire. Sinon la lecture-modification-écriture de l'adaptateur blanchirait l'édition étrangère dans l'écriture de la boucle.
+    - Après l'écriture, le ticket est **relu dans l'épingle**, avec l'instantané qui porte ce nouvel état.
+  - **D'un fork.** L'itération rend les lignes d'épingle des tickets qu'elle a écrits ou créés, et l'instantané qui les porte, par **une clé neuve de la réponse de [98]**. Mêmes règles que [112]/[113] :
+    - la clé est écrite **à chaque réponse** (`none` sinon) ;
+    - `loop__finish` l'accepte une fois ;
+    - le texte est échappé comme `brief` ;
+    - le pilote l'applique par une fonction **pure** ;
+    - rien n'est posé sur `answer-refused` ni sur `iteration-lost`.
+  - **Un ticket en vol** n'est comparé que par sa propre itération. Le heurt avec soi-même de [113] garantit qu'il n'y en a jamais deux.
+  - **Un id que l'épingle ne porte pas** attend les réponses en vol. S'il reste sans auteur, il va en quarantaine comme une création de session ([21]/[27]) : escaladé, noté, jamais moulu.
+  - **Le registre de [13]** (`RALPH_TRACKER_LOG`, le `mktemp` forgeable de [80]) n'est lu par **aucune** de ces comparaisons. La garde de fenêtre de [21] le garde pour ce qu'elle fait aujourd'hui.
+  - **Les coûts, écrits au tableau.**
+    - Ce qu'un process écrit entre une écriture de la boucle et sa relecture est absorbé. C'est une course sur l'écriture de la boucle, jamais une fenêtre. La fermer demanderait que l'adaptateur écrive depuis l'épingle (trois backends) : écarté au tri.
+    - Au-dessus de 1, le pilote peut remettre une édition qu'une session en vol a faite d'un ticket hors vol avant que la garde de sa fenêtre la voie. Elle est remise et nommée, mais non facturée à cette session.
+- [ ] **Une divergence est remise fidèlement, et nommée.**
+  - **Quand.** Avant chaque spawn (pilote), avant chaque écriture de la boucle, et là où un lecteur de prompt la voit.
+  - **Comment.** Le ticket est remis depuis l'instantané qui porte son état épinglé (`tracker_snapshot_restore`, le verbe de [73], qui n'invente rien). C'est celui du départ pour un ticket que la boucle n'a pas écrit, celui de la dernière écriture de la boucle sinon.
+  - **Nommée.** Une ligne au `run.log` cite le champ et les deux valeurs (pour le corps : qu'il se lit autrement). Une ligne au journal porte `tracker-drift <champ>`, dans le vocabulaire de `router_journal`. Un humain qui a édité un ticket pendant la nuit retrouve donc au matin ce qu'il avait écrit. Rien n'est absorbé en silence, et rien n'est refusé sans un mot.
+  - **Création** : quarantaine (ci-dessus). **Disparition** : remise si le backend sait le faire (`local` : oui ; forge : non, [73]), nommée sinon.
+  - **Ce que ça laisse au run suivant (DoD 4)** : aucun champ forgé. Le run d'après épingle un tracker que celui-ci a remis.
+- [ ] **`HEAD` : aucune promesse hors des replis du pack, et c'est écrit.** Décision de Philippe, pas de code ni de test. La ligne « Un seul run touche l'arbre de travail » reçoit l'aveu :
+  - la base d'une itération est le `HEAD` qu'elle trouve, et le CAS de [07] ne tient que les replis entre eux ;
+  - un commit posé entre deux itérations entre dans la base suivante, et aucun gate ne le juge (sauf les tests du projet qui tournent dessus) ;
+  - le run ne distingue pas le commit d'un humain de celui d'un survivant, parce que la branche est partagée avec l'humain.
+- [ ] **Mesuré par des runs entiers**, à `MAX_PARALLEL=1` puis `2`, avec le témoin appairé du même run.
+  - **Cas** : Q1, O2 (sur `local`, et une fois sur un backend distant), O3, la marque dans le corps (lentille, livraison), un ticket créé entre deux fenêtres, et une édition « humaine » d'un `Write-surface:` entre deux fenêtres (nommée avec ses deux valeurs, remise).
+  - **Gabarits** : `passe-28-11/o2` et `triage-115/q1`.
+  - **Rouge sur `main`** : chaque test rougit sur `main`, chacun pour sa raison.
+- [ ] **Le tableau** (`docs/frontiere-de-confiance.md` ; ses lignes font plusieurs Ko, toujours `cut`/`fold`) :
+  - l. 13 : « la surface du spawn » devient l'épingle du run ; Q1 ;
+  - l. 16 : le `Status:` tenu pour tout le run ; le précédent de `router_pin` cité ;
+  - l. 30 : `HEAD` ;
+  - l. 35 : le coût au-dessus de 1 ;
+  - l. 44/45 : la lentille statue sur un AC lu une fois et comparé ;
+  - l. 60 : `Failures:` ;
+  - l. 82/87 : le distant (épingle par le dispatcher, lecture fraîche) ;
+  - et une ligne pour la course de relecture si aucune ne la porte.
+- [ ] **DoD** : une entrée de `test/mutate.sh` par garantie (chaque lecteur d'épingle muté vers le fichier, la comparaison d'avant écriture retirée, la remise retirée, la clé neuve non écrite) ; `bash test/run.sh` et `bash test/mutate.sh` verts.
 
 ## Comments
 
@@ -30,3 +94,27 @@
 - **Question rangée ici par la passe (décision de Philippe), non sondée** : `HEAD` entre deux itérations. La base que l'itération suivante juge est le `HEAD` qu'elle trouve, donc un commit posé entre deux fenêtres est dans la base et jugé par personne. Même forme ; mais la branche est partagée avec l'humain, et le CAS du repli ([07], tableau « Un seul run touche l'arbre de travail ») couvre la fenêtre entre deux contrôles, pas ce qui précède. Décider d'abord si le pack promet quoi que ce soit de la branche hors de ses propres replis ; sonder ensuite.
 
 - **Contrainte pour [116]** (ordre de la passe : [115] → [116], sans `Blocked by:`) : la forme d'épingle choisie ici est celle dont [116] aura besoin pour dire à quoi la sortie d'une branche se compare. Écrire dans [116] ce qui a été décidé.
+
+- **Tri du 28/11/2026 : `ready-for-agent`, décision de Philippe.** Il a pris les quatre options recommandées : l'épingle du run, la remise fidèle, aucune promesse sur `HEAD`, un seul ticket. Le tri a relu le code contre `main` à `5ebe9ea` (code de [113], plus la passe). Une sonde neuve : `../sondes/triage-115/q1-apres-la-restauration.bats` (README à côté), environ 30 s par cas.
+  - **Q1, ce que la passe n'avait pas mesuré : la faille est dans l'itération elle-même.** La session n'écrit rien dans le tracker. Son survivant attend `ralph-gate.*`, créé après `failures_protect_tracker`, et réécrit la surface de **son propre** ticket. Résultat : `scope=green`, repli, `resolved`, run `0`, aucun mot, deux fois sur deux. Témoin : `scope=red`. Toute décision qui lit le fichier à chaud est donc atteignable, et un contrôle placé aux bornes d'une itération ne suffit pas : la forme « contrôles aux bornes » et la fenêtre de [21] élargie au run sont écartées pour cette raison. La seconde l'est aussi parce qu'elle s'appuie sur le registre forgeable de [80].
+  - **Les lecteurs à chaud, relevés** :
+    - `gate_write_surface`, appelé par le scope-guard et par la disjonction de [13] ;
+    - `select_frontier` ;
+    - `attempt` (`loop.sh`, lu après la restauration) ;
+    - quatre `tracker_read_ticket` qui rendent un prompt : livraison, re-découpe, lentille, rétro.
+
+    Le ticket qui part en revue est donc aussi l'AC du juge.
+  - **Ce que le pilote sait de ses écritures, vérifié site par site.**
+    - **Le pilote** écrit le claim (`loop__start`), l'unclaim sur refus (`loop__start`, `loop__finish`), le balayage de [12] (`claim_reclaim_stale` → `failures_after_dead_owner`) et le playthrough.
+    - **Une itération** (fork) écrit le marquage, `failures_handle` (compteur, notes, escalade, re-découpe : enfants, `block_on`, `mark_ready`), la quarantaine et sa renumérotation, la note de la garde, et les propositions de capacité du rétro (`capability_review`).
+    - Un fork n'écrit donc jamais que **son ticket** et **les ids qu'il crée**. C'est ce qui rend tenable la règle « un ticket en vol est à son itération, un id inconnu attend les réponses en vol », sans le registre de [13].
+  - **Le précédent, relu** : `router_pin` épingle **par ticket drainé** (avant le dossier, avant toute session), pas pour tout le drain, contrairement à ce que dit le commentaire d'ouverture de la passe. Ses transitions décident sur l'épingle, et il ne remet que `Status:` vers les deux états qu'un verbe écrit. L'AFK prend la même forme d'épingle et une remise plus large. Celle-ci est fidèle parce qu'elle passe par `tracker_snapshot_restore`, qui n'invente rien. Un champ laissé forgé serait épinglé par le run suivant : O2 rejoué la nuit d'après, la question 4 de la DoD.
+  - **Backends distants** : rien de neuf à trancher. L'épingle passe par le dispatcher, la remise par l'opération de [73], et la lecture doit être fraîche (piège de [73]).
+  - **`HEAD`** : décidé sans sonde, comme la passe le demandait (« décider d'abord »). Le pack ne promet rien de la branche hors de ses replis. C'est un aveu au tableau, pas un ticket.
+  - **Question 4 (ce qu'hérite le ticket suivant)** : `loop__answer` gagne une clé (la règle de [113] : écrite à chaque réponse, une fois dans la liste de `loop__finish`, champ libre en dernier, aucun champ vide). `router__tracker_state` devient publique. [116] hérite de la forme, écrite dans son ticket.
+  - **Question 5 (ce qu'une session peut écrire que rien ne vérifie, une fois ceci livré)** :
+    - le texte d'un ticket qu'**elle crée** (re-découpe, proposition) : épinglé à sa création, jugé par personne, comme aujourd'hui ;
+    - ce qu'un process écrit dans la course d'une relecture ;
+    - au-dessus de 1, l'édition d'un ticket hors vol, remise sans être facturée ;
+    - et `HEAD`.
+  - **Rien touché hors `.scratch/`** : la baseline de [113] tient (`run.sh` 1178/0/6 · `mutate.sh` 1293/0) et les gates n'ont pas été rejoués. Le tri ne compte pas : passes 0/5.
