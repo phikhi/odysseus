@@ -34,3 +34,14 @@
   - **atomicité** : sur un descripteur partagé, huit écrivains concurrents rendent leurs lignes entières à 1000 o et coupées à 4000 o ([94]) — à reprendre si les branches écrivent elles-mêmes dans le store du reçu, une ligne coupée pouvant signer un enregistrement d'un autre nom.
 
 - **Hérité de [115]** (ordre de la passe : [115] → [116], sans `Blocked by:`) : la forme d'épingle que [115] choisit pour le tracker. À relire au tri.
+
+- **Décidé au tri de [115], le 28/11/2026, pour ce ticket-ci** (décision de Philippe, voir le dernier commentaire de [115]) :
+  - **La forme retenue pour le tracker.** Le pilote épingle une fois par run, dans une variable non exportée héritée au fork. Les **décisions** lisent l'épingle, jamais le fichier. Tout **prompt** est rendu d'**une seule lecture** dont le `cksum` est comparé à l'épingle (le « digest du lu » de [111]). Ce qu'une itération a écrit remonte par une clé de la réponse de [98], écrite à chaque réponse. Une divergence est remise depuis un instantané qui porte l'état épinglé, et nommée (`tracker-drift`).
+  - **Ce qui s'en transpose ici, et ce qui ne s'en transpose pas.**
+    - La sortie d'une branche n'a pas d'**état antérieur** à épingler : c'est la branche qui la produit, par un programme que le pack n'a pas écrit (`TEST_CMD`, une lentille).
+    - Elle n'a pas non plus de **remise fidèle** : aucun instantané ne la porte.
+    - Le sceau de longueur est refusé par mesure ([94]).
+    - Ce qui se transpose : la règle « un lecteur ne relit jamais un chemin après coup ». Le reçu, le brief, le rétro et la console devraient lire **une fois** ce que la branche a écrit, sur un objet qu'un process extérieur ne peut ni remplacer ni rouvrir : un canal délié à la [94], ou une lecture unique par l'itération, rendue au pilote par la réponse de [98] comme le brief de [113].
+    - À trancher au tri de [116], avec ses contraintes de descripteurs et d'atomicité (ci-dessus).
+  - **Un lecteur de plus, ajouté par [115].** Le prompt du rétro rendra le **ticket** d'une lecture comparée, et le **reçu** qu'il cite restera ce que [116] décide. Les deux lectures sont dans `retro__prompt` : les écrire à la même forme.
+  - **Hors de ce ticket** : `HEAD` (aveu au tableau, porté par [115]).
