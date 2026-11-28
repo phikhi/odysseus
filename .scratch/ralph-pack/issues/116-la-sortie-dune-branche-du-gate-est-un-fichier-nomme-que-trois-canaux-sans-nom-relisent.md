@@ -45,3 +45,5 @@
     - À trancher au tri de [116], avec ses contraintes de descripteurs et d'atomicité (ci-dessus).
   - **Un lecteur de plus, ajouté par [115].** Le prompt du rétro rendra le **ticket** d'une lecture comparée, et le **reçu** qu'il cite restera ce que [116] décide. Les deux lectures sont dans `retro__prompt` : les écrire à la même forme.
   - **Hors de ce ticket** : `HEAD` (aveu au tableau, porté par [115]).
+
+- **Découpe de [115], le 28/11/2026** (décision de Philippe) : ce qui **lit** l'épingle est parti dans **[117]** (`Blocked by: 115`), dont les quatre prompts lus une fois et comparés. File : `115 → 117 → 116`, toujours sans `Blocked by:` ici. Les deux arêtes douces sont donc : [115] pose la forme de l'épingle et sa remise ; [117] pose le « digest du lu », y compris dans `retro__prompt` (le « lecteur de plus » ci-dessus est désormais celui de [117]). Relire les derniers commentaires des deux au tri de ce ticket.

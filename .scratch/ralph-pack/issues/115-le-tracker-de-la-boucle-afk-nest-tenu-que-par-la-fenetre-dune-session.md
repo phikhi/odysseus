@@ -4,11 +4,11 @@
 
 **Blocked by:** None
 
-**Write-surface:** `.claude/loop.sh`, `.claude/lib/tracker.sh`, `.claude/lib/router.sh`, `.claude/lib/failures.sh`, `.claude/lib/gate.sh`, `.claude/lib/concurrency.sh`, `.claude/lib/select.sh`, `.claude/lib/claim.sh`, `.claude/lib/lenses.sh`, `.claude/lib/retro.sh`, `.claude/lib/capability.sh`, `.claude/lib/playthrough.sh`, `test/canary.bats`, `test/failures.bats`, `test/concurrency.bats`, `test/gate.bats`, `test/lenses.bats`, `test/retro.bats`, `test/human-loop.bats`, `test/tracker-local.bats`, `test/tracker-remote.bats`, `test/loop-happy-path.bats`, `test/helpers/harness.bash`, `test/mutate.sh`, `docs/frontiere-de-confiance.md`
+**Write-surface:** `.claude/loop.sh`, `.claude/lib/tracker.sh`, `.claude/lib/router.sh`, `.claude/lib/failures.sh`, `.claude/lib/claim.sh`, `.claude/lib/retro.sh`, `.claude/lib/capability.sh`, `.claude/lib/playthrough.sh`, `test/canary.bats`, `test/failures.bats`, `test/concurrency.bats`, `test/retro.bats`, `test/human-loop.bats`, `test/tracker-local.bats`, `test/tracker-remote.bats`, `test/loop-happy-path.bats`, `test/helpers/harness.bash`, `test/mutate.sh`, `docs/frontiere-de-confiance.md`
 
 **Status:** ready-for-agent
 
-AC écrits au tri du 28/11/2026 (voir le dernier commentaire). Les mesures citées viennent de `../sondes/passe-28-11/` (O2, O3, sur `main` à `52bb470`) et de `../sondes/triage-115/` (Q1, sur `main` à `5ebe9ea`) ; un README est à côté de chacune. Aucune opération d'adaptateur neuve : si le livreur en trouve le besoin, c'est un écart à consigner.
+AC écrits au tri du 28/11/2026 (voir le dernier commentaire). Les mesures citées viennent de `../sondes/passe-28-11/` (O2, O3, sur `main` à `52bb470`) et de `../sondes/triage-115/` (Q1, sur `main` à `5ebe9ea`) ; un README est à côté de chacune. Aucune opération d'adaptateur neuve : si le livreur en trouve le besoin, c'est un écart à consigner. **Découpé le 28/11/2026, décision de Philippe, avant que ce ticket soit écrit** : ce qui **lit** l'épingle (les quatre décisions, les quatre prompts) est parti dans [117] ; ce ticket garde ce qu'est l'épingle et ce qui la tient vraie (voir le dernier commentaire).
 
 - [ ] **Le tracker que le run juge est épinglé une fois, par le pilote.**
   - **Quand.** Au départ du run, après le préflight et le balayage de [12], avant la première itération. Une fois par run, jamais reprise.
@@ -19,20 +19,11 @@ AC écrits au tri du 28/11/2026 (voir le dernier commentaire). Les mesures cité
   - **Refus.** Une lecture refusée n'épingle rien. Le run le dit et refuse de moudre, comme `router_pin` depuis [82]. Une épingle n'est jamais un champ vide pris sur un refus.
   - **L'instantané.** Le pilote tient aussi un **instantané opaque** (`tracker_snapshot`) qui porte l'état épinglé, pour la remise (plus bas).
   - **Le coût** d'une comparaison (lectures par ticket sur `local`, listings sur un distant) est mesuré et écrit.
-- [ ] **Les décisions lisent l'épingle, jamais le fichier.**
-  - **Le scope-guard** juge contre le `Write-surface:` épinglé (`gate_write_surface`), et la **disjonction** de [13] aussi (`concurrency_clashes`). Mesuré à `MAX_PARALLEL=1`, deux fois sur deux, `scope=green`, fichier hors surface replié, run `0`, aucun mot :
-    - **Q1** : le survivant d'une session réécrit la surface de **son propre** ticket après la restauration de [21], avant la branche `scope` ;
-    - **O2** : le survivant de 01-alpha réécrit celle de 02-beta entre les deux fenêtres.
-
-    Témoins Q1t et O2t : `scope=red`.
-  - **La frontière.** Aucun ticket ne la quitte ni n'y entre sur un `Status:` ou un `Blocked by:` que l'épingle ne porte pas. Mesuré (**O3**) : un `Status: resolved` posé sur un ticket jamais tenté le ferme sans session ni reçu, run `0`, et la sortie ne le nomme jamais.
-  - **Le budget.** Le numéro de tentative et la décision d'escalade viennent du `Failures:` épinglé. Aujourd'hui `attempt` est lu dans le fichier, après la restauration.
-  - **Le canari** « *a session cannot widen its own write-surface* » reçoit son survivant : Q1 en test de run réel, avec le témoin appairé du même run.
-- [ ] **Un prompt est rendu d'une seule lecture, comparée à l'épingle.**
-  - **Les quatre lecteurs du corps** : la livraison (`loop_session_prompt`), la re-découpe (`failures.sh`), la lentille (`lenses.sh` : l'AC sur lequel le juge statue, lu à chaud pendant le gate) et le rétro (`retro.sh`).
-  - **La forme.** Chacun lit le ticket **une fois**, prend le `cksum` de ce qu'il a lu, le compare à l'épingle, et rend le prompt depuis ce même texte. C'est le « digest du lu » de [111] : aucune fenêtre entre le contrôle et le rendu.
-  - **Sur divergence**, le texte n'est pas rendu. Le livreur tranche par lecteur : pas de session sur ce ticket cette nuit pour la livraison ; pour une lentille, une branche qui ne peut pas se porter garante, jamais un vert. La divergence est nommée et remise (plus bas).
-  - **Non mesuré au tri** (lu dans le code). Le test de run réel fait partie de l'AC : un survivant ajoute une marque au corps après la restauration, la marque n'atteint ni le prompt de la lentille ni celui de la livraison suivante, avec le témoin appairé.
+- ~~**Les décisions lisent l'épingle, jamais le fichier.**~~ — **parti dans [117]** à la découpe du 28/11/2026 (scope-guard, disjonction, frontière, `attempt`, le canari de Q1). Ce qui en reste ici tient par construction des AC suivants, et rien de plus :
+  - **O2 et O3 entre deux fenêtres** sont fermés par la remise du pilote, à condition qu'elle passe **à chaque passe, avant que la frontière soit lue**, et pas seulement « avant chaque spawn » : dans O3 la frontière lue sur le fichier est vide, aucun spawn n'a lieu, et le run conclut. Une écriture tombée entre cette comparaison et la lecture qui suit reste une course, fermée par [117] ;
+  - **l'escalade** passe par `tracker_bump_failures`, une écriture de la boucle : comparée à l'épingle avant d'écrire, un `Failures:` forgé est remis avant d'être incrémenté. `attempt` (lu à chaud dans `loop.sh`) est à [117] ;
+  - **Q1 reste ouvert** jusqu'à [117] : il tombe dans l'itération, après la restauration de [21] et avant la branche `scope`, entre deux écritures de la boucle. C'est écrit au tableau par ce ticket (plus bas).
+- ~~**Un prompt est rendu d'une seule lecture, comparée à l'épingle.**~~ — **parti dans [117]** à la découpe du 28/11/2026 (les quatre lecteurs du corps et leur test de run réel).
 - [ ] **Le pilote connaît ses propres écritures, y compris au-dessus de `MAX_PARALLEL=1`.**
   - **Avant et après.** Toute écriture de la boucle sur un ticket est **comparée à l'épingle avant**. Cela couvre le claim, l'unclaim, le balayage de [12], le marquage, `Failures`, les notes, la re-découpe et ses enfants, `block_on`, la quarantaine et la renumérotation, les propositions de capacité et le playthrough.
     - Une divergence est remise avant d'écrire. Sinon la lecture-modification-écriture de l'adaptateur blanchirait l'édition étrangère dans l'écriture de la boucle.
@@ -50,7 +41,7 @@ AC écrits au tri du 28/11/2026 (voir le dernier commentaire). Les mesures cité
     - Ce qu'un process écrit entre une écriture de la boucle et sa relecture est absorbé. C'est une course sur l'écriture de la boucle, jamais une fenêtre. La fermer demanderait que l'adaptateur écrive depuis l'épingle (trois backends) : écarté au tri.
     - Au-dessus de 1, le pilote peut remettre une édition qu'une session en vol a faite d'un ticket hors vol avant que la garde de sa fenêtre la voie. Elle est remise et nommée, mais non facturée à cette session.
 - [ ] **Une divergence est remise fidèlement, et nommée.**
-  - **Quand.** Avant chaque spawn (pilote), avant chaque écriture de la boucle, et là où un lecteur de prompt la voit.
+  - **Quand.** Avant chaque spawn (pilote), c'est-à-dire à chaque passe avant que la frontière soit lue (voir plus haut, O3), et avant chaque écriture de la boucle. Là où un lecteur de prompt la voit : [117], par le même verbe.
   - **Comment.** Le ticket est remis depuis l'instantané qui porte son état épinglé (`tracker_snapshot_restore`, le verbe de [73], qui n'invente rien). C'est celui du départ pour un ticket que la boucle n'a pas écrit, celui de la dernière écriture de la boucle sinon.
   - **Nommée.** Une ligne au `run.log` cite le champ et les deux valeurs (pour le corps : qu'il se lit autrement). Une ligne au journal porte `tracker-drift <champ>`, dans le vocabulaire de `router_journal`. Un humain qui a édité un ticket pendant la nuit retrouve donc au matin ce qu'il avait écrit. Rien n'est absorbé en silence, et rien n'est refusé sans un mot.
   - **Création** : quarantaine (ci-dessus). **Disparition** : remise si le backend sait le faire (`local` : oui ; forge : non, [73]), nommée sinon.
@@ -60,19 +51,19 @@ AC écrits au tri du 28/11/2026 (voir le dernier commentaire). Les mesures cité
   - un commit posé entre deux itérations entre dans la base suivante, et aucun gate ne le juge (sauf les tests du projet qui tournent dessus) ;
   - le run ne distingue pas le commit d'un humain de celui d'un survivant, parce que la branche est partagée avec l'humain.
 - [ ] **Mesuré par des runs entiers**, à `MAX_PARALLEL=1` puis `2`, avec le témoin appairé du même run.
-  - **Cas** : Q1, O2 (sur `local`, et une fois sur un backend distant), O3, la marque dans le corps (lentille, livraison), un ticket créé entre deux fenêtres, et une édition « humaine » d'un `Write-surface:` entre deux fenêtres (nommée avec ses deux valeurs, remise).
-  - **Gabarits** : `passe-28-11/o2` et `triage-115/q1`.
+  - **Cas** : O2 (sur `local`, et une fois sur un backend distant), O3, un ticket créé entre deux fenêtres, et une édition « humaine » d'un `Write-surface:` entre deux fenêtres (nommée avec ses deux valeurs, remise). Et un fork qui marque son ticket : la passe suivante ne le remet pas (le marquage est remonté par la clé de [98]), témoin appairé = la clé retirée. Q1 et la marque dans le corps sont à [117].
+  - **Gabarit** : `passe-28-11/o2`.
   - **Rouge sur `main`** : chaque test rougit sur `main`, chacun pour sa raison.
 - [ ] **Le tableau** (`docs/frontiere-de-confiance.md` ; ses lignes font plusieurs Ko, toujours `cut`/`fold`) :
-  - l. 13 : « la surface du spawn » devient l'épingle du run ; Q1 ;
-  - l. 16 : le `Status:` tenu pour tout le run ; le précédent de `router_pin` cité ;
+  - l. 13 : **Q1 écrit comme ouvert jusqu'à [117]** (le scope-guard lit encore le champ à chaud dans l'itération) ; la remise entre deux fenêtres (O2) y entre ;
+  - l. 16 : le `Status:` tenu pour tout le run par la remise ; le précédent de `router_pin` cité ; la frontière lue sur l'épingle est à [117] ;
   - l. 30 : `HEAD` ;
   - l. 35 : le coût au-dessus de 1 ;
-  - l. 44/45 : la lentille statue sur un AC lu une fois et comparé ;
-  - l. 60 : `Failures:` ;
   - l. 82/87 : le distant (épingle par le dispatcher, lecture fraîche) ;
   - et une ligne pour la course de relecture si aucune ne la porte.
-- [ ] **DoD** : une entrée de `test/mutate.sh` par garantie (chaque lecteur d'épingle muté vers le fichier, la comparaison d'avant écriture retirée, la remise retirée, la clé neuve non écrite) ; `bash test/run.sh` et `bash test/mutate.sh` verts.
+
+  Les l. 44/45 (lentille) et 60 (`Failures:`) sont à [117].
+- [ ] **DoD** : une entrée de `test/mutate.sh` par garantie (l'épingle prise sur un refus, la comparaison d'avant écriture retirée, la relecture d'après retirée, la remise retirée, la comparaison de la passe retirée, la clé neuve non écrite ; les lecteurs mutés vers le fichier sont à [117]) ; `bash test/run.sh` et `bash test/mutate.sh` verts.
 
 ## Comments
 
@@ -118,3 +109,12 @@ AC écrits au tri du 28/11/2026 (voir le dernier commentaire). Les mesures cité
     - au-dessus de 1, l'édition d'un ticket hors vol, remise sans être facturée ;
     - et `HEAD`.
   - **Rien touché hors `.scratch/`** : la baseline de [113] tient (`run.sh` 1178/0/6 · `mutate.sh` 1293/0) et les gates n'ont pas été rejoués. Le tri ne compte pas : passes 0/5.
+
+- **Découpé le 28/11/2026, décision de Philippe** (« deux tickets », l'option recommandée ; file `115 → 117 → 116`, l'option recommandée aussi). Inventaire fait avant d'écrire sur `815bfb4` : ce ticket, entier, faisait environ deux fois [113] (neuf AC, vingt-cinq fichiers). La coupe passe entre **ce qu'est l'épingle et ce qui la tient vraie** — prise, écritures de la boucle comparées avant et relues après, clé de [98], remise nommée, ids inconnus, distant, `HEAD` — qui reste ici, et **ce qui la lit** — scope-guard, disjonction, frontière, `attempt`, les quatre prompts — parti dans **[117]** (`ready-for-agent`, `Blocked by: 115`). Pas de coupe plus fine de ce côté-ci : sans la clé de [98], la remise du pilote déferait à la passe suivante le marquage qu'un fork vient d'écrire. Ce ticket d'abord parce qu'il ferme les deux faux verts mesurés entre deux fenêtres (O2, O3) et que [117] lit ce qu'il pose. La découpe ne compte pas comme une livraison (passes 0/5) ; ce ticket compte à la sienne. Write-surface réduite d'autant : `gate.sh`, `concurrency.sh`, `select.sh`, `lenses.sh` et leurs tests (`gate.bats`, `lenses.bats`) passent à [117] ; `retro.sh` et `retro.bats` restent ici pour l'échappement (ci-dessous : `retro.bats` nomme `retro__escape`, comme `test/mutate.sh`).
+  - **Ce que la lecture du code a établi pour la livraison** (sur `815bfb4`, à revérifier) :
+    - **toutes les écritures de la boucle passent par `tracker__dispatch`**, dans sa branche des écritures, celle qui nourrit le registre de [13] : le claim et les unclaims (`loop.sh`), le marquage, `failures_handle` (`bump_failures`, notes, `mark_escalated`, `unclaim`), le balayage de [12] (`failures_after_dead_owner`), la quarantaine et `renumber`, la re-découpe (`open_ticket`, `block_on`, `mark_ready`), `capability_propose` (appelée par `capability_review`) et le playthrough (`playthrough__inject`), tous deux par `open_unique`, et la remise de [21] elle-même (`snapshot_restore`). C'est un point unique pour « comparer avant, relire après », actif seulement quand une épingle du run est posée : la boucle humaine n'en pose pas, et `router_pin` reste le sien ;
+    - **la remise de [21]** (`failures_protect_tracker` → `tracker_snapshot_restore`) est une écriture de la boucle à ce point : la comparer avant d'écrire la ferait remettre deux fois ; la relire après suffit ;
+    - **« échappé comme `brief` »** : l'échappement est `retro__escape`, un `__` de `retro.sh`. Un second appelant le rend public (DoD 6), d'où `retro.sh` dans la surface ;
+    - **`loop__answer`** a onze positionnels depuis [113] : la clé neuve est le douzième, écrite après `sighting` et avant `outcome`, ajoutée à la liste de `loop__finish` ;
+    - **le pilote compare avant la frontière** : le meilleur endroit lu est après `loop__reap 0` et le balayage de [12] dans la boucle de `loop_main`, avant `loop__next_ticket`, en sautant les tickets en vol (`loop__inflight_ids`). C'est aussi là que la lecture fraîche (`tracker_cache_prime`) est déjà prise à chaque passe.
+  - **Contrainte écrite dans [117]** : l'accès public à l'épingle, la remise et son nom, la règle des tickets en vol et des ids inconnus, et la l. 13 du tableau à refermer.
