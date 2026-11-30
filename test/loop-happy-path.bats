@@ -1332,3 +1332,96 @@ $markers
 MARKERS
   [ -z "$missing" ] || fail "a block no session of this run was handed, so its marker measured nothing:$missing"
 }
+
+# ── the run's pin ([115]) ────────────────────────────────────────────────────
+
+@test "an iteration's own marking is handed back, and the next pass does not put it back" {
+  # Every ticket an iteration writes is written in a fork, and a fork hands back
+  # nothing but its answer ([98]). Without the `tracker` record the pilot's pin
+  # still reads each ticket as it was before its iteration, so the next pass
+  # compares the marking against that, calls it somebody else's, and puts the
+  # ticket back to `claimed` — by this run's own pid, which no sweep ever frees.
+  use_tickets 01-alpha 02-beta
+
+  run_loop
+  assert_success
+  assert_ticket_status 01-alpha resolved
+  assert_ticket_status 02-beta resolved
+  assert_equal "$(journal_drift)" ''
+  refute_output_contains "where this run pinned"
+}
+
+# A backend of the project's own, as `lib/tracker.sh` invites one: every operation
+# is the local one, and `field` refuses — `2`, "I could not tell" ([82]) — for as
+# long as `$SHIM_STATE/flaky.refuse` exists. The local backend has no refusal of
+# its own to stage, and a read that refuses is what the pin has to be taken on.
+pin__flaky_backend() {
+  local op f="$PACK_DIR/lib/tracker-flaky.sh"
+  printf '%s\n' '# shellcheck shell=bash' >"$f"
+  for op in append_note block_on bump_failures cache_open cache_prime claim \
+    clear_failures emit_receipt frontier ids mark_escalated mark_ready \
+    mark_resolved mark_wontfix open_ticket open_unique read_ticket receipt_dir \
+    receipt_path renumber session_rule sidecar_drift sidecar_path \
+    sidecar_witness snapshot snapshot_moved snapshot_restore tickets_dir unclaim; do
+    printf 'tracker_flaky_%s() { tracker_local_%s "$@"; }\n' "$op" "$op" >>"$f"
+  done
+  printf '%s\n' 'tracker_flaky_field() { [ ! -e "$RALPH_SHIM_STATE/flaky.refuse" ] || return 2; tracker_local_field "$@"; }' >>"$f"
+  set_config TRACKER_BACKEND flaky
+  harness__commit "test: a backend of the project's own"
+}
+
+@test "a run whose tracker refuses a read when it is pinned does not grind" {
+  # [115], and `router_pin`'s rule since [82]: a field nobody could read is not an
+  # empty field. A run that pinned one would judge and decide on it all night.
+  use_tickets 01-alpha
+  pin__flaky_backend
+  : >"$SHIM_STATE/flaky.refuse"
+
+  run_loop
+  assert_equal "$status" 4
+  assert_output_contains "nothing pinned what this run is about to judge and decide on"
+  assert_equal "$(claude_call_count)" 0
+  assert_ticket_status 01-alpha ready-for-agent
+  assert_file_contains "$FEATURE_DIR/run.log" "tracker-pin-refused"
+}
+
+@test "the paired witness: the same backend, answering, is pinned and ground" {
+  use_tickets 01-alpha
+  pin__flaky_backend
+
+  run_loop
+  assert_success
+  assert_ticket_status 01-alpha resolved
+  refute_output_contains "nothing pinned what this run"
+}
+
+@test "a ticket that appeared between two windows goes to a human and is never ground" {
+  # [115]. Created by a process the first session left behind, after its window
+  # closed: the snapshot of [21] around the next session takes it as part of the
+  # tracker, so on the code before this ticket it sat on the frontier with the
+  # write-surface `*` it gave itself, and the loop ground it — green, folded,
+  # `resolved`. The run's pin never carried it, no iteration of the run handed it
+  # back, and once nothing is in flight it is quarantined like a ticket a session
+  # gave itself.
+  use_tickets 01-alpha
+  set_config RETRO off
+  set_config LENSES ''
+  set_config STERILE_K 4
+  script_between_windows create
+
+  run_loop
+  stop_between_windows
+
+  between_windows_wrote create || fail "the survivor never wrote: $(cat "$SHIM_STATE/between.done" 2>/dev/null)"
+  assert_ticket_status 01-alpha resolved
+  assert_ticket_status 03-stray ready-for-human
+  assert_equal "$(ticket_field 03-stray Escalation)" decision
+  assert_file_contains "$(ticket_file 03-stray)" "between two of its sessions, and nothing of that run wrote it"
+  [ -z "$(delivery_calls 03-stray)" ] || fail "a session was opened on a ticket nobody of this run wrote"
+  refute_file_exists "$PROJECT_DIR/src/stray.txt"
+  assert_output_contains "03-stray appeared in the tracker between two sessions of this run"
+  case "$(journal_drift)" in
+    *"03-stray tracker-drift created"*) ;;
+    *) fail "the journal does not name the ticket: $(journal_drift)" ;;
+  esac
+}

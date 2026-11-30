@@ -301,6 +301,12 @@ failures_handle() {
       # to be.
       ;;
     *)
+      # A bracket of the run's pin around the count and its note ([115]): held
+      # before, because the bump reads the ticket, adds one and writes it back, and
+      # a field somebody rewrote since the restore of [21] would ride into the pin
+      # with it; followed at the end of this case, in this shell, because the bump
+      # runs in a substitution and a pin refreshed in there dies with it.
+      tracker_pin_hold "$ticket"
       count="$(tracker_bump_failures "$ticket")" || count=""
       if [ -z "$count" ] || [ "$count" -gt "${RETRY_N:-2}" ]; then
         reason=failed-impl
@@ -322,6 +328,7 @@ failures_handle() {
             tracker_append_note "$ticket" || true
         fi
       fi
+      tracker_pin_follow "$ticket"
       ;;
   esac
 
@@ -358,6 +365,10 @@ failures_handle() {
     fi
   fi
 
+  # And the marking, in a bracket of its own ([115]): the rollback and the
+  # `failed/` ref above are git and no tracker, and a failed re-slice ran a
+  # planning session — no bracket may span one, so this holds the ticket again.
+  tracker_pin_hold "$ticket"
   if [ -n "$reason" ]; then
     tracker_mark_escalated "$ticket" "$reason"
     RALPH_FAILURE_ACTION="escalated:$reason"
@@ -374,6 +385,7 @@ failures_handle() {
     RALPH_FAILURE_ACTION="retry:${count:-?}/${RETRY_N:-2}"
     failures__log "$ticket: $class -> fresh retry ($count of ${RETRY_N:-2})"
   fi
+  tracker_pin_follow "$ticket"
   return 0
 }
 
@@ -586,6 +598,13 @@ failures_quarantine_strays() {
   # normal path, and this log has to stay readable at 3am.
   ours="$(failures__register_since "$mark")"
 
+  # A bracket of the run's pin around every write below ([115]): this ticket gets
+  # the note, and what is kept is written by the loop from here — renumbered,
+  # escalated — so the pin follows it as the loop's own. A ticket a sibling
+  # created is not touched here and not followed either: its own iteration hands
+  # it back.
+  tracker_pin_hold "$ticket"
+
   # Renumbered before it is escalated, and that ordering is the whole of [27]:
   # what a session adds may carry a number another ticket already has — a renamed
   # ticket file is a deletion restored plus an addition kept, two correct
@@ -619,7 +638,10 @@ failures_quarantine_strays() {
   # Nothing left once the loop's own creations are out: there is no quarantine, no
   # note naming a session that wrote nothing, and no non-zero to make a caller
   # throw away what it was reading.
-  [ -n "$kept" ] || return 0
+  if [ -z "$kept" ]; then
+    tracker_pin_follow
+    return 0
+  fi
 
   printf 'The %s session wrote these tickets into the tracker itself: %s. Nothing validated their write-surface or their acceptance criteria, so they are waiting for a human instead of sitting on the frontier.%s\n' \
     "$ticket" "$(failures__join "$kept")" \
@@ -627,10 +649,47 @@ failures_quarantine_strays() {
       printf ' Renumbered on the way in, to keep a bare number resolvable: %s.' "$(failures__join "$renamed")"
     fi)" |
     tracker_append_note "$ticket" || true
+  proc_lines "$kept"
+  tracker_pin_follow "$ticket" ${PROC_LINES[@]+"${PROC_LINES[@]}"}
   failures__log "$ticket: the session wrote the tracker itself — quarantined $(failures__join "$kept")"
   [ -z "$renamed" ] ||
     failures__log "$ticket: a ticket the session added took a number another ticket already had — renumbered $(failures__join "$renamed")"
   return 1
+}
+
+# The same quarantine for a ticket that appeared **between** two sessions
+# ([115]), which no iteration of this run wrote. The run's pin carries every
+# ticket the run took and every ticket it wrote since; an id it does not carry,
+# once no iteration is in flight to hand it back, was written by somebody else —
+# a process a session left behind, a human, another tool — and it has been
+# through none of the checks a ticket owes the loop. So it goes where a ticket a
+# session gave itself goes: renumbered when its number is taken ([27]), noted,
+# escalated, never ground.
+#
+# Called by the pilot, in a substitution, inside the bracket its comparison
+# opened: one `id<TAB>tracker-drift created<TAB>sentence` per ticket on stdout,
+# under the id it carries now, for the pilot to say, journal and follow. Nothing
+# else is printed, because that is all the pilot reads.
+failures_quarantine_appeared() {
+  local ids="$1" stray final renamed_to clause
+  proc_lines "$ids"
+  for stray in ${PROC_LINES[@]+"${PROC_LINES[@]}"}; do
+    [ -n "$stray" ] || continue
+    final="$stray"
+    clause=''
+    if ! renamed_to="$(tracker_renumber "$stray")" || [ -z "$renamed_to" ]; then
+      clause=' It could not be given a number of its own: if another ticket already carries it, no bare number resolves until a human renames one.'
+    elif [ "$renamed_to" != "$stray" ]; then
+      final="$renamed_to"
+      clause=" It reached the tracker as \`$stray\` and carried a number another ticket already had, so it was renumbered to \`$final\`."
+    fi
+    printf 'This ticket appeared in the tracker while an autonomous run was grinding, between two of its sessions, and nothing of that run wrote it. Nothing validated its write-surface or its acceptance criteria, so it is quarantined: waiting for a human instead of sitting on the frontier.%s The body is exactly as it was written.\n' \
+      "$clause" | tracker_append_note "$final" || true
+    tracker_mark_escalated "$final" decision || true
+    printf '%s\ttracker-drift created\t%s appeared in the tracker between two sessions of this run and nothing of this run wrote it — sent to the human sink rather than ground, its body untouched.%s\n' \
+      "$final" "$final" "$clause"
+  done
+  return 0
 }
 
 # Add one entry to a one-per-line list held in a variable. The accumulators above
@@ -774,9 +833,15 @@ failures_protect_tracker() {
     failures__log "$ticket: a path in the tracker moved under a name this guard cannot address — nothing here can vouch for the tracker, so the iteration cannot be green"
 
   # Additions only: that is the quarantine's business and not a failure of its own.
+  #
+  # The note is a write of the loop on this ticket, so it sits in a bracket of the
+  # run's pin ([115]). The restores above are not in one, and need none: they are
+  # the verb of the remise, which writes what a snapshot holds and invents nothing.
   if [ "$restored" -gt 0 ]; then
+    tracker_pin_hold "$ticket"
     printf 'The %s session edited the tracker itself (%s ticket(s)). The edits were restored from the snapshot taken when the session started, and the iteration was not allowed to be green: the write-surface a session grants itself is exactly what the scope-guard would otherwise read back from it.\n' \
       "$ticket" "$restored" | tracker_append_note "$ticket" || true
+    tracker_pin_follow "$ticket"
     failures__log "$ticket: the session edited the tracker — restored $restored ticket(s), the iteration cannot be green"
     return 1
   fi
@@ -1193,7 +1258,7 @@ failures_reslice() {
   local plan out base head seen tracker_pin mark frontier_mark prev_soft prev_timeout
   local moved prompt rc=0
   local headers lines start end header slug title body surface children='' child
-  local total incomplete=''
+  local total incomplete='' made=''
 
   # A surface nobody could read is not a ticket that declares nothing ([82]): the
   # children below inherit this list, so a re-slice taken on a refusal would hand
@@ -1319,6 +1384,13 @@ failures_reslice() {
     return 1
   fi
 
+  # A bracket of the run's pin from the first creation to the parent's marking
+  # ([115]), and not one around the whole re-slice: the planning session above is
+  # a window, and a bracket that spanned it would follow whatever was written into
+  # the parent while it ran as this run's own. Held here, after the session and
+  # its guard, and followed on every way out below with the children made.
+  tracker_pin_hold "$ticket"
+
   set -- $lines
   while [ "$#" -gt 0 ]; do
     start="$1"
@@ -1336,6 +1408,7 @@ failures_reslice() {
     printf 'Re-sliced out of %s: the session ran out of context on the whole slice.\n' \
       "$ticket" | tracker_append_note "$child" || true
     children="$children $child"
+    made="$made$child"$'\n'
   done
   rm -f "$plan"
 
@@ -1348,6 +1421,7 @@ failures_reslice() {
     # read as the two halves of one answer.
     printf 'Re-slice refused: the plan was sound and not one of its tickets could be created — every write the tracker was asked for was refused. This ticket keeps its acceptance criteria, and nothing was split off it.\n' |
       tracker_append_note "$ticket" || true
+    tracker_pin_follow "$ticket"
     failures__gap "$ticket: the re-slice created nothing"
     return 1
   fi
@@ -1359,6 +1433,8 @@ failures_reslice() {
   if [ -n "$incomplete" ]; then
     printf 'Re-slice incomplete: only %s could be created out of the planned split. This ticket keeps its acceptance criteria.\n' \
       "$children" | tracker_append_note "$ticket" || true
+    proc_lines "$made"
+    tracker_pin_follow "$ticket" ${PROC_LINES[@]+"${PROC_LINES[@]}"}
     failures__gap "$ticket: the split is incomplete — leaving it to a human"
     return 1
   fi
@@ -1372,6 +1448,8 @@ failures_reslice() {
   printf 'Too big for one session. Re-sliced into: %s. This ticket stays blocked on them and is re-attempted, and gated, once they are resolved.\n' \
     "$(printf '%s' "$children" | tr ' ' ',' | sed 's/,/, /g')" |
     tracker_append_note "$ticket" || true
+  proc_lines "$made"
+  tracker_pin_follow "$ticket" ${PROC_LINES[@]+"${PROC_LINES[@]}"}
   RALPH_FAILURE_ACTION="re-sliced:$(printf '%s' "$children" | tr ' ' ',')"
   failures__log "$ticket: too big -> re-sliced into $children"
   return 0

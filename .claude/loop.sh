@@ -712,12 +712,21 @@ loop__record() {
 # retro asked for, `kind<TAB>name` as `capability_review` set it, or nothing. Each
 # is written every time, `none` when there is nothing.
 #
+# And one more since [115], by the same rule and after those two. TRACKER is what
+# this iteration wrote in the tracker, as the run's pin should now read it:
+# `lines<TAB>snapshot`, each half escaped as the brief is (`retro_escape`) — the
+# state lines of every ticket it wrote or created, and the one snapshot they all
+# name, `-` for a backend that takes none — or nothing. Without it the pilot's
+# next comparison would read the marking this iteration just wrote as somebody
+# else's edit, and put it back.
+#
 # Non-zero when a record could not be written, and the rest is not attempted: a
 # half-written answer with an outcome in it would be a verdict nobody vouches for.
 loop__answer() {
   local outcome="$1" posture="${2:-}" turns="${3:-}" cost="${4:-}" tokens="${5:-}"
   local action="${6:-}" rollback="${7:-}" rest="${8:-}" lesson="${9:-}" line subject said
-  local brief="${10:-}" sighting="${11:-}" kind id path supersedes gist name
+  local brief="${10:-}" sighting="${11:-}" tracker="${12:-}" kind id path supersedes gist name
+  local lines snap
   loop__record posture "$posture" || return 1
   loop__record turns "$turns" || return 1
   loop__record cost "$cost" || return 1
@@ -752,6 +761,12 @@ loop__answer() {
   else
     loop__record sighting none || return 1
   fi
+  if [ -n "$tracker" ]; then
+    proc_split $'\t' "$tracker" lines snap
+    loop__record tracker "$lines" "$snap" || return 1
+  else
+    loop__record tracker none || return 1
+  fi
   loop__record outcome "$outcome"
 }
 
@@ -779,6 +794,56 @@ loop__drift_take() {
     drift="$drift$subject"$'\t'"$said"$'\n'
   done
   return 0
+}
+
+# One journal line for a finding whose outcome may carry a detail after a space
+# — `tracker-drift write-surface` ([115]) — in the vocabulary `router_journal`
+# writes it in: the word in the outcome column, the detail in the action one.
+# Every other outcome this pack journals is one word and goes through as it was.
+loop__journal_finding() {
+  local subject="$1" said="$2" action=none
+  case "$said" in
+    *' '*) action="${said#* }" said="${said%% *}" ;;
+  esac
+  loop_journal_append "$subject" "$said" 0 0 0 "$action"
+}
+
+# What the run's pin said in the pilot's own shell ([115]), put where a human reads
+# it: the sentence on the run's output, the finding in the journal. An iteration
+# hands its own over in its answer instead (`loop__drift_take`), because the
+# journal is this shell's to write ([10]).
+loop__pin_said() {
+  local rest="$TRACKER_PIN_SAID" line subject said message
+  TRACKER_PIN_SAID=''
+  while [ -n "$rest" ]; do
+    case "$rest" in
+      *$'\n'*) line="${rest%%$'\n'*}" rest="${rest#*$'\n'}" ;;
+      *) line="$rest" rest='' ;;
+    esac
+    subject="${line%%$'\t'*}"
+    [ -n "$subject" ] || continue
+    line="${line#*$'\t'}"
+    said="${line%%$'\t'*}"
+    message="${line#*$'\t'}"
+    loop_log "$message"
+    loop__journal_finding "$subject" "$said"
+  done
+  return 0
+}
+
+# Give a ticket back to the frontier if it is still claimed — the pilot's write
+# on an iteration that did not answer for it — inside a bracket of the run's pin
+# ([115]). The hold is not a formality on this path: an answer the pilot did not
+# land is an iteration whose writes nothing vouches for, so they read as
+# somebody else's and are put back, said, before the ticket is given back.
+loop__give_back() {
+  local ticket="$1"
+  tracker_pin_hold "$ticket"
+  if [ "$(tracker_field "$ticket" Status 2>/dev/null || true)" = claimed ]; then
+    tracker_unclaim "$ticket"
+  fi
+  tracker_pin_follow "$ticket"
+  loop__pin_said
 }
 
 # What an iteration does instead of delivering, once it knows the run it belongs
@@ -884,6 +949,12 @@ loop__iterate() {
   # a global would be one sibling reading the other's escalation ([10] on [13]).
   local RALPH_FAILURE_ACTION=none RALPH_FAILURE_BRANCH=''
   local RALPH_RECEIPT=''
+  # What it wrote in the tracker, for its answer ([115]).
+  local tracker_answer=''
+
+  # The run's pin is inherited at the fork and the pilot's bookkeeping around it
+  # is not: nothing held, nothing written, nothing said yet ([115]).
+  tracker_pin_fresh
 
   # The read ends this iteration inherited, first and before anything can run
   # ([98]): its own — the pilot opened it before the fork, and an iteration that
@@ -1187,6 +1258,12 @@ loop__iterate() {
         # somebody else's refusal. What changes is the word, and the sentence
         # under it says what the tracker itself says now — asked *after* the call,
         # so it reports the state rather than a guess about which refusal it was.
+        #
+        # Inside a bracket of the run's pin ([115]): held right before, so that a
+        # ticket rewritten since the restore of [21] is put back before the marking
+        # carries it, and followed right after, so that the pin reads the marking
+        # as this run's own.
+        tracker_pin_hold "$ticket"
         if tracker_mark_resolved "$ticket"; then
           outcome=resolved
         else
@@ -1194,6 +1271,7 @@ loop__iterate() {
           tracker_says="$(tracker_field "$ticket" Status 2>/dev/null)" || tracker_says=''
           loop_log "$ticket: the gate was green and the work is on the branch, and the tracker refused to mark it resolved — it says ${tracker_says:-nothing readable} now"
         fi
+        tracker_pin_follow "$ticket"
         # The commit *this iteration wrote*, and deliberately not the branch tip
         # read back afterwards ([13]). At MAX_PARALLEL=1 they are the same object;
         # above it the fold may have replayed these paths onto a sibling's tip, and
@@ -1216,7 +1294,9 @@ loop__iterate() {
         if loop__orphaned "$ticket"; then
           return 0
         fi
+        tracker_pin_hold "$ticket"
         tracker_unclaim "$ticket"
+        tracker_pin_follow "$ticket"
         # Said in the vocabulary the failure policy already owns, because it is
         # the same thing it does on a budget pause: unclaimed, no retry charged
         # ([45]). This route never reaches `failures_handle` — the case below
@@ -1499,6 +1579,20 @@ loop__iterate() {
   fi
   receipt_close
 
+  # What this iteration wrote in the tracker, as the run's pin should read it
+  # ([115]): every ticket it wrote or created, held once more and followed as one
+  # reading, escaped like the brief for the one line the answer gives it. Last of
+  # what it measures, after the retro's session — a ticket rewritten during that
+  # one is put back here rather than handed to the pilot as this run's own — and
+  # what the comparisons of this iteration said rides with the witness lines, for
+  # the pilot to journal.
+  tracker_pin_answer
+  loop__drift_take "$TRACKER_PIN_SAID"
+  TRACKER_PIN_SAID=''
+  if [ -n "$TRACKER_PIN_LINES" ]; then
+    tracker_answer="$(retro_escape "$TRACKER_PIN_LINES")"$'\t'"$(retro_escape "${TRACKER_PIN_SNAP:--}")"
+  fi
+
   # The answer, last ([98]). What the failure policy did about the ticket rides in
   # it for the journal line the pilot writes: bookkeeping and not a decision — the
   # decision was taken here, by the process that measured it, and this only says
@@ -1510,7 +1604,7 @@ loop__iterate() {
   loop__answer "$outcome" "$posture" "${turns:-0}" "${cost:-0}" "${tokens:-0}" \
     "${RALPH_FAILURE_ACTION:-none}" "${RALPH_ROLLBACK_FAILED:-0}" "$drift" \
     "${RALPH_RETRO_LESSON:-}" "${RALPH_RETRO_BRIEF:-}" \
-    "${RALPH_CAPABILITY_SIGHTING:-}" || true
+    "${RALPH_CAPABILITY_SIGHTING:-}" "$tracker_answer" || true
   return 0
 }
 
@@ -1539,6 +1633,19 @@ loop__next_ticket() {
   proc_lines "$frontier"
   for candidate in ${PROC_LINES[@]+"${PROC_LINES[@]}"}; do
     [ -n "$candidate" ] || continue
+    # A ticket the run's pin does not carry is not one this run may claim ([115]):
+    # it is either a ticket an iteration in flight is about to hand back — a child
+    # of its re-slice, a ticket its session gave itself, which its own quarantine
+    # is about to escalate — or one nobody of this run wrote, which the next
+    # comparison with nothing in flight sends to a human. Measured before this line
+    # at MAX_PARALLEL=2: a ticket a session created in its own window was claimed
+    # by the pilot before that window closed, the claim put it in the register of
+    # [13], and the quarantine then exempted it as the loop's own. What the
+    # frontier says of the tickets the pin *does* carry is still read off the
+    # tracker here, and that is [117]'s.
+    if tracker_pin_posed && ! tracker_pin_line "$candidate" >/dev/null; then
+      continue
+    fi
     concurrency_clashes "$candidate" "$inflight" && continue
     printf '%s\n' "$candidate"
     return 0
@@ -1606,12 +1713,19 @@ loop__start() {
   local ticket="$1" pin="$2" back file tree tip provisioned
   LOOP_START_REFUSED=0
 
+  # The claim is a write of the loop, so it is bracketed like every other one
+  # ([115]): held against the run's pin, then followed — before the fork, so the
+  # iteration inherits a pin that reads its ticket as claimed by this run.
+  tracker_pin_hold "$ticket"
+  loop__pin_said
   if ! tracker_claim "$ticket" "pid:$$"; then
+    tracker_pin_follow "$ticket"
     loop__claim_refused "$ticket"
     rm -rf "$pin"
     sterile=$((sterile + 1))
     return 0
   fi
+  tracker_pin_follow "$ticket"
 
   tree="$(concurrency_worktree_path)" || tree=""
   if [ -z "$tree" ] || ! tip="$(concurrency_worktree_add "$tree")"; then
@@ -1620,7 +1734,9 @@ loop__start() {
     # durable commit are all repository-wide, so one iteration in the shared tree
     # beside another is the mutual destruction [22] refuses a second run over.
     loop_log "no isolated worktree for $ticket — stopping rather than grinding in the tree this run was started in"
+    tracker_pin_hold "$ticket"
     tracker_unclaim "$ticket"
+    tracker_pin_follow "$ticket"
     rm -rf "$pin" "$tree"
     LOOP_START_REFUSED=1
     return 0
@@ -1652,7 +1768,9 @@ loop__start() {
     loop_log "no channel for $ticket to answer this run on — stopping rather than running an iteration whose outcome nothing could read: $PROC_CHANNEL_REFUSAL"
     rm -f "$file"
     concurrency_worktree_drop "$tree"
+    tracker_pin_hold "$ticket"
     tracker_unclaim "$ticket"
+    tracker_pin_follow "$ticket"
     rm -rf "$pin"
     LOOP_START_REFUSED=1
     return 0
@@ -1749,6 +1867,7 @@ loop__finish() {
   local ticket="$1" back="$2" n="$3" tree="$4" pin="$5" outcome='' posture=''
   local turns='' cost='' tokens='' action='' rollback='' drift='' line key value
   local rest subject said seen=' ' after=0 forged='' lesson='' brief='' sighting=''
+  local tracker='' tlines tsnap
 
   # The answer, read once and the read end closed at once, before this function
   # starts a single program ([98]). Complete lines only: a record cut by a child
@@ -1762,7 +1881,8 @@ loop__finish() {
   # lesson is one of the records written once ([112]): an iteration writes it every
   # time, `none` when its retro distilled nothing, so a lesson a stranger wrote is
   # a lesson twice. The brief and the sighting are two more ([113]), by the same
-  # rule and for the same reason.
+  # rule and for the same reason, and what it wrote in the tracker one more
+  # ([115]).
   case "$back" in
     '' | *[!0-9]*) ;;
     *)
@@ -1773,7 +1893,7 @@ loop__finish() {
         [ "$after" = 0 ] || forged='a record after its outcome'
         case "$key" in
           drift) ;;
-          posture | turns | cost | tokens | action | rollback-failed | lesson | brief | sighting | outcome)
+          posture | turns | cost | tokens | action | rollback-failed | lesson | brief | sighting | tracker | outcome)
             case "$seen" in
               *" $key "*) forged="the record $key twice" ;;
             esac
@@ -1792,6 +1912,7 @@ loop__finish() {
           lesson) lesson="$value" ;;
           brief) brief="$value" ;;
           sighting) sighting="$value" ;;
+          tracker) tracker="$value" ;;
           drift) drift="$drift$value"$'\n' ;;
         esac
       done <&"$back"
@@ -1801,6 +1922,7 @@ loop__finish() {
   [ "$lesson" != none ] || lesson=''
   [ "$brief" != none ] || brief=''
   [ "$sighting" != none ] || sighting=''
+  [ "$tracker" != none ] || tracker=''
 
   # **An answer its iteration did not write is no answer at all**, and the run stops
   # on it. Nothing but the iteration holds the write end — the pilot closes its own
@@ -1813,14 +1935,18 @@ loop__finish() {
   if [ -n "$forged" ]; then
     loop_log "iteration $n: $ticket — its answer is not the one it wrote ($forged): something other than the iteration held the channel it answers on. Read as no answer at all, given back if it is still claimed, and stopping: an instrument a stranger writes into is already closed"
     outcome=answer-refused posture='' turns='' cost='' tokens='' action='' rollback='' drift=''
-    brief='' sighting=''
+    brief='' sighting='' tracker=''
     # The lesson goes with the rest and is not landed. It is kept for one sentence
     # below and nothing else: the record it names may be on disk, and saying so is
     # the difference between a lesson that was refused and a retro that found
     # nothing.
-    if [ "$(tracker_field "$ticket" Status 2>/dev/null || true)" = claimed ]; then
-      tracker_unclaim "$ticket"
-    fi
+    #
+    # And what it wrote in the tracker is not landed either ([115]), so the give
+    # back below holds the ticket against a pin that never heard of those writes:
+    # they are put back and said, a status the iteration marked included. The
+    # ticket comes back to the frontier rather than resting on a reading nothing
+    # vouches for.
+    loop__give_back "$ticket"
     stop_code=4
   fi
 
@@ -1830,10 +1956,22 @@ loop__finish() {
     # back rather than left claimed by a pid that is still alive: the liveness
     # sweep exempts this run's own ids ([13]), so nobody else would ever free it.
     outcome=iteration-lost
-    if [ "$(tracker_field "$ticket" Status 2>/dev/null || true)" = claimed ]; then
-      tracker_unclaim "$ticket"
-    fi
+    tracker=''
+    loop__give_back "$ticket"
     loop_log "$ticket: the iteration died without a verdict — given back to the frontier"
+  fi
+
+  # What the iteration wrote in the tracker, landed in the run's pin before the
+  # pilot reads or writes that ticket again ([115]) — and only from an answer this
+  # pilot read as one, like the lesson and the brief. A landing refused is said;
+  # the ticket then reads as written by somebody else at the next comparison.
+  if [ -n "$tracker" ]; then
+    proc_split $'\t' "$tracker" tlines tsnap
+    tlines="$(retro_unescape "$tlines")"
+    tsnap="$(retro_unescape "$tsnap")"
+    [ "$tsnap" != - ] || tsnap=''
+    tracker_pin_land "$ticket" "$tlines" "$tsnap" || true
+    loop__pin_said
   fi
 
   # An iteration that stood down rather than act for a run that was gone ([44]).
@@ -1843,9 +1981,7 @@ loop__finish() {
   # see its own run is a closed instrument and the next one would be forked by this
   # same shell into the same blindness.
   if [ "$outcome" = pilot-gone ]; then
-    if [ "$(tracker_field "$ticket" Status 2>/dev/null || true)" = claimed ]; then
-      tracker_unclaim "$ticket"
-    fi
+    loop__give_back "$ticket"
     loop_log "$ticket: the iteration could not tell which run forked it — given back, and stopping rather than forking another one into the same blindness"
     stop_code=4
   fi
@@ -1891,7 +2027,7 @@ loop__finish() {
     [ -n "$subject" ] || continue
     said=''
     [ "$subject" = "$line" ] || said="${line#*$'\t'}"
-    loop_journal_append "$subject" "${said:-capability-drift}" 0 0 0
+    loop__journal_finding "$subject" "${said:-capability-drift}"
   done
 
   # And the lesson its retro distilled ([112]), landed here, by the one process
@@ -2334,7 +2470,8 @@ loop_main() {
   fi
 
   local iteration=0 sterile=0 ticket frontier_refused=0 reclaimed rid rdisposition
-  local budget_posture='' budget_paused=0 span pin
+  local budget_posture='' budget_paused=0 span pin tracker_pinned=0 appeared
+  local follow=()
   local stop_code='' playthrough_rc=0
   local RALPH_FRONTIER_PIN='' RALPH_FRONTIER_PIN_SEAL=''
   LOOP_SLOTS=''
@@ -2437,7 +2574,63 @@ loop_main() {
     # session may run — the backstop reclaims a claim older than the TTL even when
     # its owner answers, which is its job against a recycled pid and a theft when
     # the owner is this very run.
+    #
+    # **And the run's pin, which is what that sweep — and everything after it in
+    # this pass — writes against** ([115]). The snapshot of [21] holds a session's
+    # window and nothing of what is written between two: a process left behind by
+    # one session rewrote the next ticket's `Write-surface:` after the first window
+    # closed, and the next ticket was judged against `*` (O2, the pass of
+    # 28/11/2026); a `Status: resolved` written the same way took a ticket nobody
+    # attempted off the frontier for good (O3). So the tracker is pinned once, at
+    # the first pass, and compared at every pass after it — here, after the reap
+    # has landed what the iterations wrote and before the sweep and the frontier
+    # read it. Before the sweep and not after, and that is the same guarantee: the
+    # sweep is a write of the loop, and this comparison is the hold of its bracket.
+    # Between here and the frontier there is nothing but that sweep and two checks
+    # that `continue` into a new pass whenever they wait — a pause for the budget,
+    # a reap for a free slot — so the frontier is never read on a pass whose
+    # comparison was minutes ago.
+    #
+    # A ticket in flight is left to its own iteration. An id the pin does not carry
+    # waits while anything is in flight — it is most likely a ticket an iteration is
+    # about to hand back, a child of a re-slice or a proposal — and once nothing
+    # is, nobody of this run wrote it: it goes to the human sink like a ticket a
+    # session gave itself ([21], [27]), renumbered, noted, never ground.
+    appeared=''
+    if [ "$tracker_pinned" = 0 ]; then
+      if ! tracker_pin_take; then
+        loop_log "the tracker could not be read whole, so nothing pinned what this run is about to judge and decide on — refusing to grind a tracker any process can rewrite between two sessions, which is what the drain refuses a ticket over ([115], [82])"
+        loop_journal_append - tracker-pin-refused 0 0 0
+        stop_code=4
+        continue
+      fi
+      tracker_pinned=1
+    else
+      tracker_pin_hold_all "$(loop__inflight_ids)" || true
+      if [ -n "$TRACKER_PIN_UNKNOWN" ] && [ -z "$LOOP_SLOTS" ]; then
+        appeared="$(failures_quarantine_appeared "$TRACKER_PIN_UNKNOWN")" || true
+        [ -z "$appeared" ] || TRACKER_PIN_SAID="$TRACKER_PIN_SAID$appeared"$'\n'
+      fi
+    fi
+    loop__pin_said
+
     reclaimed="$(claim_reclaim_stale "$(loop__inflight_ids)")"
+    # The sweep's bracket closes on what it wrote and on what the quarantine above
+    # renumbered and escalated — the only tickets the pin follows from this pass.
+    # One id per argument, never a word-split list ([37]).
+    follow=()
+    proc_lines "$reclaimed"
+    for rdisposition in ${PROC_LINES[@]+"${PROC_LINES[@]}"}; do
+      proc_split $' \t' "$rdisposition" rid rdisposition
+      [ -z "$rid" ] || follow+=("$rid")
+    done
+    proc_lines "$appeared"
+    for rid in ${PROC_LINES[@]+"${PROC_LINES[@]}"}; do
+      rid="${rid%%$'\t'*}"
+      [ -z "$rid" ] || follow+=("$rid")
+    done
+    tracker_pin_follow ${follow[@]+"${follow[@]}"}
+    loop__pin_said
     if [ -n "$reclaimed" ]; then
       # A heredoc and not a pipe, and the witness above is what makes that a rule
       # rather than a preference ([10]): the right-hand side of a pipeline is a
@@ -2580,7 +2773,14 @@ loop_main() {
         # compares against a witness taken before the document existed. Without this
         # line it accuses the value gate of forging the proof the value gate writes.
         forensic_expect "${RALPH_FRONTIER_COMMON:-}" playthrough
+        # And a bracket of the run's pin around it ([115]), holding no ticket: the
+        # value gate writes none it did not create, and the wiring ticket it puts on
+        # the frontier is followed where its id is known, inside it. What it opens
+        # on the paths that end the run is never compared again by this one.
+        tracker_pin_hold
         playthrough_close || playthrough_rc=$?
+        tracker_pin_follow
+        loop__pin_said
         case "$playthrough_rc" in
           0)
             loop_journal_append - playthrough-green 0 0 0

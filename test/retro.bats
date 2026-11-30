@@ -394,7 +394,7 @@ retro_on() {
     printf 'ALPHA[%s]\n' \"\$(retro_brief 01-alpha)\"
     printf 'BETA[%s]\n' \"\$(retro_brief 02-beta)\"
     # Two ids a file name made one until [113].
-    retro_brief_land 'a b' retry:1/2 \"\$(retro__escape 'said about a b')\"
+    retro_brief_land 'a b' retry:1/2 \"\$(retro_escape 'said about a b')\"
     printf 'UNDERSCORE[%s]\n' \"\$(retro_brief a_b)\"
     retro_close"
   assert_success
@@ -437,9 +437,9 @@ retro_on() {
     retro_brief_land 01-alpha retry:1/2 \"\$RALPH_RETRO_BRIEF\"
     retro_brief 01-alpha >'$RALPH_TEST_DIR/rendered'
     cr=\"\$(printf 'a\rb\\\\rc')\"
-    e=\"\$(retro__escape \"\$cr\")\"
+    e=\"\$(retro_escape \"\$cr\")\"
     case \"\$e\" in *\$'\r'*) printf 'CR: raw\n' ;; *) printf 'CR: escaped\n' ;; esac
-    if [ \"\$(retro__unescape \"\$e\")\" = \"\$cr\" ]; then printf 'CR: back\n'; else printf 'CR: lost\n'; fi
+    if [ \"\$(retro_unescape \"\$e\")\" = \"\$cr\" ]; then printf 'CR: back\n'; else printf 'CR: lost\n'; fi
     retro_close"
   assert_success
   assert_output_contains "TRAVELS: one line"
@@ -459,15 +459,15 @@ retro_on() {
   # and a retry nothing judged leaves what the gate said the time before — the
   # `[ -s "$path.next" ]` of the file this used to be.
   pack_run "retro_open
-    retro_brief_land 01-alpha retry:1/3 \"\$(retro__escape 'first red gate')\"
+    retro_brief_land 01-alpha retry:1/3 \"\$(retro_escape 'first red gate')\"
     printf 'kept:    [%s]\n' \"\$(retro_brief 01-alpha)\"
     retro_brief_land 01-alpha retry:2/3 ''
     printf 'empty:   [%s]\n' \"\$(retro_brief 01-alpha)\"
-    retro_brief_land 01-alpha retry:3/3 \"\$(retro__escape 'second red gate')\"
+    retro_brief_land 01-alpha retry:3/3 \"\$(retro_escape 'second red gate')\"
     printf 'renewed: [%s]\n' \"\$(retro_brief 01-alpha)\"
-    retro_brief_land 01-alpha escalated:failed-impl \"\$(retro__escape 'a brief for nobody')\"
+    retro_brief_land 01-alpha escalated:failed-impl \"\$(retro_escape 'a brief for nobody')\"
     printf 'ended:   [%s]\n' \"\$(retro_brief 01-alpha)\"
-    retro_brief_land 02-beta retry:1/3 \"\$(retro__escape 'beta red gate')\"
+    retro_brief_land 02-beta retry:1/3 \"\$(retro_escape 'beta red gate')\"
     retro_brief_land 02-beta none ''
     printf 'marked:  [%s]\n' \"\$(retro_brief 02-beta)\"
     retro_close"
@@ -485,7 +485,7 @@ retro_on() {
   # [113]: the line printed the bound itself.
   pack_run "retro_open
     RETRO_BRIEF_MAX_LINES=4
-    retro_brief_land 01-alpha retry:1/2 \"\$(retro__escape \"\$(printf 'line %s\\n' 1 2 3 4 5 6 7 8 9)\")\"
+    retro_brief_land 01-alpha retry:1/2 \"\$(retro_escape \"\$(printf 'line %s\\n' 1 2 3 4 5 6 7 8 9)\")\"
     retro_brief 01-alpha
     retro_close"
   assert_success
@@ -721,6 +721,10 @@ FAKE
   # And it is on the receipt: a request that only exists in a ticket nobody was
   # told about is the silent half of the same criterion.
   assert_file_contains "$(receipt_path 01-alpha)" "on the human sink"
+  # This run's own writing, and its pin knows it ([115]): handed back by the
+  # iteration, never read by the pilot as a ticket nobody of the run wrote.
+  refute_file_contains "$TRACKER_DIR/$opened" "between two of its sessions"
+  assert_equal "$(journal_drift)" ''
 }
 
 @test "an escalation already waiting for a human is not opened twice" {

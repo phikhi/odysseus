@@ -2337,7 +2337,7 @@ mutation "13 the loop records none of its own tracker writes" "$TRACKER_IFACE" \
 # coin toss reported as coverage. The margin is written where it is taken.
 
 mutation "13 an iteration that died without a verdict keeps its ticket" "$LOOP" \
-  's/      tracker_unclaim "\$ticket"\n    fi\n    loop_log "\$ticket: the iteration died without a verdict/      :\n    fi\n    loop_log "\$ticket: the iteration died without a verdict/' \
+  's/    loop__give_back "\$ticket"\n    loop_log "\$ticket: the iteration died without a verdict/    loop_log "\$ticket: the iteration died without a verdict/' \
   test/concurrency.bats "dies without a verdict"
 
 mutation "13 a child that died hard is waited for for ever" "$LOOP" \
@@ -2420,7 +2420,7 @@ mutation "42 the re-slice hands its guard the register" "$FAILURES" \
 # one and report VACUOUS about a test that is fine — the shape this file's header
 # warns about twice.
 mutation "42 the quarantine reads the register" "$FAILURES" \
-  's/  ours="\$\(failures__register_since "\$mark"\)"\n\n  # Renumbered before it is escalated/  ours=" "\n\n  # Renumbered before it is escalated/' \
+  's/  ours="\$\(failures__register_since "\$mark"\)"\n\n  # A bracket of the run\x27s pin around every write below/  ours=" "\n\n  # A bracket of the run\x27s pin around every write below/' \
   test/concurrency.bats "children of a sibling's re-slice"
 
 # And the half of it that is not a call site: a creation is noted under the id it
@@ -2514,7 +2514,7 @@ mutation "44 nothing is asked between the gate and the failure policy" "$LOOP" \
   test/concurrency.bats "bills the ticket nothing"
 
 mutation "44 an orphan gives back a claim it no longer owns" "$LOOP" \
-  's/        if loop__orphaned "\$ticket"; then\n          return 0\n        fi\n        tracker_unclaim/        tracker_unclaim/' \
+  's/        if loop__orphaned "\$ticket"; then\n          return 0\n        fi\n        tracker_pin_hold "\$ticket"\n/        tracker_pin_hold "\$ticket"\n/' \
   test/concurrency.bats "refuses on its own account"
 
 # And the one refusal that is not the caller's to make: the fold waits on a guard
@@ -3637,7 +3637,7 @@ mutation "46 the capability witness says nothing a document can keep" "$CAPABILI
 # The pilot's half: the iteration measured it and handed it over in its answer
 # ([98]), and nothing carried it to the file a human opens in the morning.
 mutation "46 the drift never reaches the run journal" "$LOOP" \
-  's/    loop_journal_append "\$subject" "\$\{said:-capability-drift\}" 0 0 0/    :/' \
+  's/    loop__journal_finding "\$subject" "\$\{said:-capability-drift\}"/    :/' \
   test/capability.bats "iteration a run stops on"
 
 # ── [09] the one-shot successor ──────────────────────────────────────────────
@@ -4548,7 +4548,7 @@ mutation "56 the re-injection promises the gate without naming what it reads" "$
 # against the test that catches exactly that.
 
 mutation "58 the pin records no tracker, so nothing a session moved is put back" "$ROUTER" \
-  's/  ROUTER__PINNED_TRACKER="\$\(router__tracker_state\)" \|\| return 0\n/  ROUTER__PINNED_TRACKER=\x27\x27\n/' \
+  's/  ROUTER__PINNED_TRACKER="\$\(tracker_state\)" \|\| return 0\n/  ROUTER__PINNED_TRACKER=\x27\x27\n/' \
   test/human-loop.bats "resolve the ticket this drain has not reached yet"
 
 mutation "58 the drain says nothing about what a session wrote in the tracker" "$HUMAN_LOOP" \
@@ -4809,16 +4809,16 @@ mutation "61 the pin records no retry count, so clearing it re-desks the ticket"
 # be put back — a retry count has no verb that writes it, a body is what the
 # quarantine refuses to rewrite — so each entry here removes a *naming*, which is
 # the whole of what this path can offer.
-mutation "61 the snapshot records no body, so every ticket reads as rewritten" "$ROUTER" \
-  's/    digest="\$\(router__ticket_digest "\$id"\)" \|\| return 1\n/    digest=\x27\x27\n/' \
+mutation "61 the snapshot records no body, so every ticket reads as rewritten" "$TRACKER_IFACE" \
+  's/  digest="\$\(tracker_digest "\$id"\)" \|\| return 1\n/  digest=\x27\x27\n/' \
   test/human-loop.bats "left the tracker alone"
 
-mutation "61 a tab a session wrote shifts every column of the snapshot" "$ROUTER" \
-  's/  printf \x27%s\x27 "\$\{1:-\}" \| tr \x27\\t\\n\x27 \x27  \x27\n/  printf \x27%s\x27 "\$\{1:-\}"\n/' \
+mutation "61 a tab a session wrote shifts every column of the snapshot" "$TRACKER_IFACE" \
+  's/  blocked="\$\{blocked\/\/\[\$\x27\\t\\n\x27\]\/ \}"\n//' \
   test/human-loop.bats "does not move which ticket"
 
 mutation "61 the id is read from the column it stood in before this ticket" "$ROUTER" \
-  's/    other="\$\(printf \x27%s\x27 "\$line" \| cut -f6-\)"\n/    other="\$(printf \x27%s\x27 "\$line" | cut -f3-)"\n/' \
+  's/    other="\$\(printf \x27%s\x27 "\$line" \| cut -f7-\)"\n/    other="\$(printf \x27%s\x27 "\$line" | cut -f3-)"\n/' \
   test/human-loop.bats "resolve the ticket this drain has not reached yet"
 
 mutation "61 a retry count a session wrote on a neighbour is not looked at" "$ROUTER" \
@@ -6361,15 +6361,15 @@ mutation "82 the drain accuses the session of what the tracker would not say" "$
   's#  now="\$\(router__now "\$id" "\$name"\)" \|\| return 0#  now="\$(router__now "\$id" "\$name")" || now=\x27\x27#' \
   test/tracker-remote.bats "pins nothing on a tracker that would not answer"
 
-mutation "82 the baseline of the drain is filled in where it could not be read" "$ROUTER" \
-  's#    status="\$\(router__now "\$id" Status\)" \|\| return 1#    status="\$(router__now "\$id" Status)" || status=\x27\x27#' \
+mutation "82 the baseline of the drain is filled in where it could not be read" "$TRACKER_IFACE" \
+  's#  status="\$\(tracker__known "\$id" Status\)" \|\| return 1#  status="\$(tracker__known "\$id" Status)" || status=\x27\x27#' \
   test/tracker-remote.bats "any one read of the pin"
 
-mutation "82 the baseline is taken on a list nobody read" "$ROUTER" \
+mutation "82 the baseline is taken on a list nobody read" "$TRACKER_IFACE" \
   's#  ids="\$\(tracker_ids\)" \|\| return 1\n#  ids="\$(tracker_ids 2>\/dev\/null)" || ids=\x27\x27\n#' \
   test/tracker-remote.bats "any one read of the pin"
 
-mutation "82 a ticket whose body could not be read is a body that changed" "$ROUTER" \
+mutation "82 a ticket whose body could not be read is a body that changed" "$TRACKER_IFACE" \
   's#    0 \| 1\) ;;\n    \*\) return 1 ;;\n  esac\n  printf \x27%s\\n\x27 "\$body" \| cksum#    0 | 1 | 2) ;;\n  esac\n  printf \x27%s\\n\x27 "\$body" | cksum#' \
   test/tracker-remote.bats "any one read of the pin"
 
@@ -8430,11 +8430,11 @@ mutation "113 a sighting the iteration could not have written is counted" "$CAPA
 # and the next attempt is handed one line where its lens wrote several; undecoded,
 # it is handed the escapes.
 mutation "113 the brief travels unescaped" "$RETRO" \
-  's/^retro__escape\(\) \{/retro__escape() { printf "%s\\n" "\$1"; return 0;/m' \
+  's/^retro_escape\(\) \{/retro_escape() { printf "%s\\n" "\$1"; return 0;/m' \
   test/retro.bats "reaches the next attempt"
 
 mutation "113 a brief is rendered as it travelled" "$RETRO" \
-  's/^retro__unescape\(\) \{/retro__unescape() { printf "%s" "\$1"; return 0;/m' \
+  's/^retro_unescape\(\) \{/retro_unescape() { printf "%s" "\$1"; return 0;/m' \
   test/retro.bats "arrives as it was written"
 
 # Moved from `retro__brief_path` with the guarantee it carries: a brief is filed
@@ -8445,7 +8445,7 @@ mutation "113 the brief is not keyed by ticket" "$RETRO" \
 
 # The path into a prompt, which [114]'s census holds: a heredoc on the way back.
 mutation "113 the brief is read through a heredoc" "$RETRO" \
-  's/^    retro__unescape "\$text" \| retro__quote "\$max"$/    retro__quote "\$max" <<BRIEF\n\$(retro__unescape "\$text")\nBRIEF/m' \
+  's/^    retro_unescape "\$text" \| retro__quote "\$max"$/    retro__quote "\$max" <<BRIEF\n\$(retro_unescape "\$text")\nBRIEF/m' \
   test/gate.bats "no function that renders the prompt of a session makes a heredoc"
 
 # What the bound leaves behind, counted rather than named by the bound.
@@ -8458,6 +8458,127 @@ mutation "113 what a cut brief leaves behind is said to be the bound" "$RETRO" \
 mutation "113 a ticket in flight does not clash with itself" "$CONCURRENCY" \
   's/^    \[ "\$other" != "\$ticket" \] \|\| return 0$/    [ "\$other" != "\$ticket" ] || continue/m' \
   test/concurrency.bats "clashes with itself"
+
+# ── [115] the run's pin ─────────────────────────────────────────────────────
+#
+# The tracker the run judges, pinned once by the pilot, compared at every pass
+# before the frontier is read, and kept true across the loop's own writes by a
+# bracket — held before, followed after — in the shell that persists, with the
+# dispatcher saying every write no bracket held. One entry per guarantee.
+
+# A pin is never a field read as empty on a refusal ([82]).
+mutation "115 the pin is taken on a read that refused" "$TRACKER_IFACE" \
+  's/  state="\$\(tracker_state\)" \|\| return 1\n/  state="\$(tracker_state 2>\/dev\/null)" || state=\x27\x27\n/' \
+  test/tracker-local.bats "refused a read pins nothing"
+
+mutation "115 a run grinds a tracker it could not pin" "$LOOP" \
+  's/      if ! tracker_pin_take; then\n/      if ! tracker_pin_take \&\& false; then\n/' \
+  test/loop-happy-path.bats "refuses a read when it is pinned does not grind"
+
+# The comparison of the pass, before the frontier: O3 of the pass of 28/11.
+mutation "115 the pilot does not compare at every pass" "$LOOP" \
+  's/      tracker_pin_hold_all "\$\(loop__inflight_ids\)" \|\| true\n/      :\n/' \
+  test/canary.bats "cannot take a ticket nobody attempted off the frontier"
+
+# The remise itself: compared and named, nothing put back — O2 of the same pass.
+mutation "115 a divergence is named and not put back" "$TRACKER_IFACE" \
+  's/  fi\n  tracker__pin_put_back "\$id" "\$key" "\$was" \|\| true\n\}/  fi\n  :\n}/' \
+  test/canary.bats "cannot rewrite the next ticket's write-surface between two windows"
+
+mutation "115 the remise does not read the pinned snapshot" "$TRACKER_IFACE" \
+  's/  if \! tracker_snapshot_restore "\$id" "\$snap" >\/dev\/null 2>&1; then\n/  if \! tracker_snapshot_restore "\$id" "\$(tracker_snapshot)" >\/dev\/null 2>\&1; then\n/' \
+  test/canary.bats "cannot rewrite the next ticket's write-surface between two windows"
+
+# Held before the loop's write: the bump would carry the forgery into the pin.
+mutation "115 the failure policy's count is not held before it is written" "$FAILURES" \
+  's/      tracker_pin_hold "\$ticket"\n      count="\$\(tracker_bump_failures "\$ticket"\)"/      count="\$(tracker_bump_failures "\$ticket")"/' \
+  test/failures.bats "rewritten after the restore is put back before the failure policy"
+
+# Followed after: without it the next pass reads the marking as somebody else's.
+mutation "115 the marking is not followed" "$LOOP" \
+  's/        fi\n        tracker_pin_follow "\$ticket"\n        # The commit \*this iteration wrote\*/        fi\n        # The commit *this iteration wrote*/' \
+  test/loop-happy-path.bats "own marking is handed back"
+
+# The new record of [98], written and landed.
+mutation "115 the answer does not carry what the iteration wrote in the tracker" "$LOOP" \
+  's/    loop__record tracker "\$lines" "\$snap" \|\| return 1\n/    loop__record tracker none || return 1\n/' \
+  test/loop-happy-path.bats "own marking is handed back"
+
+mutation "115 the pilot does not land what an iteration wrote" "$LOOP" \
+  's/    tracker_pin_land "\$ticket" "\$tlines" "\$tsnap" \|\| true\n/    :\n/' \
+  test/loop-happy-path.bats "own marking is handed back"
+
+mutation "115 a landing takes a line about somebody else's ticket" "$TRACKER_IFACE" \
+  's/    if \[ "\$id" \!= "\$ticket" \] && tracker__pin_find "\$TRACKER__PIN" "\$id" >\/dev\/null; then\n/    if false; then\n/' \
+  test/tracker-local.bats "somebody else's is refused"
+
+# The ids the pin does not carry.
+mutation "115 a ticket nobody of this run wrote is not sent to a human" "$LOOP" \
+  's/        appeared="\$\(failures_quarantine_appeared "\$TRACKER_PIN_UNKNOWN"\)" \|\| true\n/        appeared=\x27\x27\n/' \
+  test/loop-happy-path.bats "appeared between two windows goes to a human"
+
+mutation "115 an id an iteration in flight may hand back is not waited for" "$LOOP" \
+  's/      if \[ -n "\$TRACKER_PIN_UNKNOWN" \] && \[ -z "\$LOOP_SLOTS" \]; then\n/      if [ -n "\$TRACKER_PIN_UNKNOWN" ]; then\n/' \
+  test/concurrency.bats "may hand back waits for its answer"
+
+mutation "115 the pilot claims a ticket its pin does not carry" "$LOOP" \
+  's/    if tracker_pin_posed && \! tracker_pin_line "\$candidate" >\/dev\/null; then\n      continue\n    fi\n//' \
+  test/concurrency.bats "may hand back waits for its answer"
+
+# A ticket in flight is its own iteration's.
+mutation "115 the pilot compares a ticket in flight" "$LOOP" \
+  's/      tracker_pin_hold_all "\$\(loop__inflight_ids\)" \|\| true\n/      tracker_pin_hold_all "" || true\n/' \
+  test/concurrency.bats "held by its own iteration and not by the pilot"
+
+# The census at the dispatcher, and one entry per bracket it holds the suite to:
+# every `run_loop` of the harness fails on a write no bracket held.
+mutation "115 the dispatcher says nothing of a write no bracket held" "$TRACKER_IFACE" \
+  's/^tracker__census\(\) \{/tracker__census() { return 0;/m' \
+  test/tracker-local.bats "no bracket held is said"
+
+mutation "115 the claim is not held" "$LOOP" \
+  's/  tracker_pin_hold "\$ticket"\n  loop__pin_said\n  if \! tracker_claim/  loop__pin_said\n  if ! tracker_claim/' \
+  test/loop-happy-path.bats "grinds the whole frontier"
+
+mutation "115 the failure policy's marking is not held" "$FAILURES" \
+  's/  tracker_pin_hold "\$ticket"\n  if \[ -n "\$reason" \]; then\n    tracker_mark_escalated/  if [ -n "\$reason" ]; then\n    tracker_mark_escalated/' \
+  test/failures.bats "buys fresh retries before anybody is escalated"
+
+mutation "115 the quarantine of a session's tickets is not held" "$FAILURES" \
+  's/  # it back.\n  tracker_pin_hold "\$ticket"\n/  # it back.\n/' \
+  test/failures.bats "quarantined, not quietly restored away"
+
+mutation "115 the guard's note is not held" "$FAILURES" \
+  's/    tracker_pin_hold "\$ticket"\n    printf \x27The %s session edited the tracker itself/    printf \x27The %s session edited the tracker itself/' \
+  test/failures.bats "an edited ticket is put back, and the iteration pays"
+
+mutation "115 the children of a re-slice are not held" "$FAILURES" \
+  's/  # its guard, and followed on every way out below with the children made.\n  tracker_pin_hold "\$ticket"\n/  # its guard, and followed on every way out below with the children made.\n/' \
+  test/failures.bats "cut up, and the pieces get ground"
+
+mutation "115 the children of a re-slice are not followed" "$FAILURES" \
+  's/  proc_lines "\$made"\n  tracker_pin_follow "\$ticket" \$\{PROC_LINES\[@\]\+"\$\{PROC_LINES\[@\]\}"\}\n  RALPH_FAILURE_ACTION=/  RALPH_FAILURE_ACTION=/' \
+  test/failures.bats "cut up, and the pieces get ground"
+
+mutation "115 a rule the retro escalates is not followed" "$RETRO" \
+  's/      tracker_pin_follow "\$result"\n//' \
+  test/retro.bats "a rule that needs a gate is a ticket on the human sink"
+
+mutation "115 a capability proposal is not held" "$CAPABILITY" \
+  's/  tracker_pin_hold\n  id="\$\(printf/  id="\$(printf/' \
+  test/capability.bats "a proposal the loop opened is not quarantined"
+
+mutation "115 a capability proposal is not followed" "$CAPABILITY" \
+  's/  tracker_pin_follow \$\{id:\+"\$id"\}\n/  tracker_pin_follow\n/' \
+  test/capability.bats "a proposal the loop opened is not quarantined"
+
+mutation "115 the wiring ticket the value gate opens is not followed" "$PLAYTHROUGH" \
+  's/          tracker_pin_follow "\$id"\n//' \
+  test/playthrough.bats "an internal wiring hole comes back as a ticket the same run then grinds"
+
+mutation "115 an iteration given back is not held" "$LOOP" \
+  's/^loop__give_back\(\) \{\n  local ticket="\$1"\n  tracker_pin_hold "\$ticket"\n/loop__give_back() {\n  local ticket="\$1"\n/m' \
+  test/concurrency.bats "dies without a verdict"
 
 # ── the canary ───────────────────────────────────────────────────────────────
 

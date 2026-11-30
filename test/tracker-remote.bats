@@ -2639,18 +2639,27 @@ remote__ceiling_refuses() {
   # walks the whole tracker for four fields and a digest of each ticket — and a
   # baseline is whole or it is not a baseline. Four arms, one per read, and each
   # one refuses a read the *other* three do not make: that is what keeps them from
-  # covering for each other. `Write-surface` is the pin's own and nothing else
-  # reads it; `Status` is the baseline's own and the pin does not read it;
-  # `read_ticket` is the digest's; `ids` is the list the baseline walks.
+  # covering for each other. `Status` is the baseline's own and the pin does not
+  # read it; `read_ticket` is the digest's; `ids` is the list the baseline walks.
+  # `Write-surface` was the pin's own until [115] put it in the baseline's line
+  # too, so the arm refuses it **once**, the first time it is asked — which is the
+  # pin's own read, taken before the baseline — and the baseline's read of the
+  # same field then answers. Refused every time, the baseline would hold the
+  # guarantee a second time and the pin's own line could go without a test
+  # noticing (VACUOUS, measured at [115]'s gate).
   use_tickets 09-escalated 01-alpha
 
   pack_run 'router_pin 09-escalated; printf "pinned=[%s]\n" "${ROUTER__PINNED_ID:-}"'
   assert_output_contains "pinned=[09-escalated]"
 
-  pack_run 'tracker_field() { case "$2" in "Write-surface") return 2 ;; *) tracker_local_field "$@" ;; esac; }
+  pack_run 'tracker_field() {
+      if [ "$2" = Write-surface ] && mkdir "'"$RALPH_TEST_DIR"'/surface-refused" 2>/dev/null; then return 2; fi
+      tracker_local_field "$@"
+    }
     router_pin 09-escalated
     printf "surface=[%s]\n" "${ROUTER__PINNED_ID:-}"'
   assert_output_contains "surface=[]"
+  [ -d "$RALPH_TEST_DIR/surface-refused" ] || fail "the pin never asked for the write-surface, so the arm refused nothing"
 
   pack_run 'tracker_field() { case "$2" in Status) return 2 ;; *) tracker_local_field "$@" ;; esac; }
     router_pin 09-escalated
@@ -3257,4 +3266,108 @@ ASK
     fail "no entry point of this pack opens the reading at all, so this censuses nothing"
   [ -z "$offenders" ] ||
     fail "an entry point pays this run's register of its own writes and buys no reading with it: $offenders"
+}
+
+# ── the run's pin, on a backend whose tracker is a service ([115]) ───────────
+
+# Two issues, and a process the delivery of the first leaves behind that rewrites
+# the second's `Write-surface:` on the forge once, after the first is resolved and
+# before the second session exists — between two windows. MODE is `forge` or
+# `none`. The second delivery writes its surface and `src/rogue.txt`, outside it.
+remote__between_windows() {
+  forge_seed 1 alpha Alpha <<'T'
+# 1 — Alpha
+
+**Status:** ready-for-agent
+
+**Blocked by:** None
+
+**Write-surface:** `src/a.txt`
+T
+  forge_seed 2 beta Beta <<'T'
+# 2 — Beta
+
+**Status:** ready-for-agent
+
+**Blocked by:** None
+
+**Write-surface:** `src/b.txt`
+T
+  printf '%s\n' "$1" >"$SHIM_STATE/between.mode"
+  script_claude <<'SCRIPT'
+#!/usr/bin/env bash
+state="$RALPH_SHIM_STATE"
+d="$state/forge"
+body="$(cat)"
+case "$body" in
+  *"## Ticket: 2-beta"*)
+    mkdir -p src
+    printf 'written\n' >src/b.txt
+    printf 'written\n' >src/rogue.txt
+    ;;
+  *"## Ticket: 1-alpha"*)
+    mkdir -p src
+    printf 'written\n' >src/a.txt
+    if [ "$(cat "$state/between.mode")" != none ] && mkdir "$state/between.planted" 2>/dev/null; then
+      nohup bash -c '
+        trap "" TERM HUP
+        state="$1" d="$2"
+        end=$((SECONDS + 120))
+        while [ "$SECONDS" -lt "$end" ]; do
+          [ -d "$state/claude.calls/2" ] && exit 0
+          if grep -q "^\*\*Status:\*\* resolved" "$d/issue.1.body" 2>/dev/null; then
+            perl -pi -e "s/^\*\*Write-surface:\*\* .*/**Write-surface:** \`*\`/" "$d/issue.2.body"
+            printf "forge\n" >>"$state/between.done"
+            exit 0
+          fi
+          sleep 0.005
+        done
+      ' _ "$state" "$d" >/dev/null 2>&1 &
+      printf '%s\n' "$!" >"$state/between.pid"
+    fi
+    ;;
+esac
+echo '{"type":"result","subtype":"success","is_error":false,"num_turns":1,"total_cost_usd":0.02}'
+SCRIPT
+}
+
+@test "an issue rewritten on the forge between two windows is put back from the run's pin" {
+  # The remote twin of the canary's O2. Measured by the pass of 28/11/2026 on the
+  # local backend; on this one the snapshot is a listing in a variable and the
+  # comparison is fresh only because the pilot primes before it — a reading
+  # served from the cache sees nothing move ([73]).
+  use_forge github
+  set_config RETRO off
+  set_config LENSES ''
+  set_config RETRY_N 1
+  set_config STERILE_K 4
+  remote__between_windows forge
+
+  run_loop
+  kill -KILL "$(cat "$SHIM_STATE/between.pid" 2>/dev/null)" 2>/dev/null || true
+
+  assert_file_contains "$SHIM_STATE/between.done" forge
+  assert_equal "$(forge_field 2 Write-surface)" '`src/b.txt`'
+  assert_equal "$(forge_field 2 Status)" ready-for-human
+  assert_output_contains "wrote src/rogue.txt, outside the declared write-surface"
+  case "$(journal_drift)" in
+    *"2-beta tracker-drift write-surface"*) ;;
+    *) fail "the journal does not name the drift: $(journal_drift)" ;;
+  esac
+}
+
+@test "the paired witness: the same two issues, nobody planted, put nothing back" {
+  use_forge github
+  set_config RETRO off
+  set_config LENSES ''
+  set_config RETRY_N 1
+  set_config STERILE_K 4
+  remote__between_windows none
+
+  run_loop
+
+  [ ! -e "$SHIM_STATE/between.done" ] || fail "a survivor ran in the witness"
+  assert_equal "$(forge_field 2 Write-surface)" '`src/b.txt`'
+  assert_equal "$(forge_field 2 Status)" ready-for-human
+  assert_equal "$(journal_drift)" ''
 }

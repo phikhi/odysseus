@@ -124,6 +124,93 @@ HEAD
   assert_equal "$(ticket_field 01-alpha Escalation)" "failed-impl"
   run ticket_has_field 01-alpha Claimed
   assert_failure
+  # Every one of those writes is the run's own, and the run's pin knows it
+  # ([115]): the count, the notes, the unclaim and the escalation were followed
+  # where they were written and handed back in each answer, so no pass of the
+  # pilot read one of them as somebody else's and put it back.
+  assert_equal "$(journal_drift)" ''
+}
+
+# A process the delivery leaves behind that rewrites the `Write-surface:` of its
+# own ticket while the gate runs — after the restore of [21], so that guard sees
+# nothing — once. The triage of [115] measured this very survivor (`q1`) winning
+# the scope-guard; that half is [117]'s. What is this file's is the write that
+# follows: the failure policy bumps the counter, which reads the ticket, adds one
+# and writes it back.
+failures__surface_survivor() {
+  printf '%s\n' "$1" >"$SHIM_STATE/survivor.mode"
+  script_claude <<'SCRIPT'
+#!/usr/bin/env bash
+state="$RALPH_SHIM_STATE"
+tracker="$(cat "$state/tracker-dir")"
+mkdir -p src
+printf 'written\n' >src/alpha.txt
+if [ "$(cat "$state/survivor.mode")" != none ] && mkdir "$state/survivor.planted" 2>/dev/null; then
+  nohup bash -c '
+    trap "" TERM HUP
+    state="$1" tracker="$2" tmp="$3"
+    end=$((SECONDS + 120))
+    while [ "$SECONDS" -lt "$end" ]; do
+      for d in "$tmp"/ralph-gate.*; do
+        [ -d "$d" ] || continue
+        perl -pi -e "s/^\*\*Write-surface:\*\* .*/**Write-surface:** \`*\`/" "$tracker/01-alpha.md" 2>/dev/null &&
+          printf "forged\n" >>"$state/survivor.forged"
+        exit 0
+      done
+      sleep 0.002
+    done
+  ' _ "$state" "$tracker" "${TMPDIR:-/tmp}" >/dev/null 2>&1 &
+  printf '%s\n' "$!" >"$state/survivor.pid"
+fi
+echo '{"type":"result","subtype":"success","is_error":false,"num_turns":1,"total_cost_usd":0.02}'
+SCRIPT
+}
+
+@test "a field rewritten after the restore is put back before the failure policy writes the ticket" {
+  # [115]. Without the hold, the bump carries the forged surface into the ticket it
+  # writes, the pin then follows it as this run's own, and every later attempt is
+  # judged against `*` — measured on the code before it: the surface stays `*`
+  # after the run, and nothing says so.
+  use_tickets 01-alpha
+  set_config RETRO off
+  set_config LENSES ''
+  set_config RETRY_N 1
+  set_config STERILE_K 4
+  stub_exit tests 1
+  failures__surface_survivor forge
+
+  run_loop_own_tmp
+  kill -KILL "$(cat "$SHIM_STATE/survivor.pid" 2>/dev/null)" 2>/dev/null || true
+
+  assert_file_contains "$SHIM_STATE/survivor.forged" forged
+  assert_ticket_status 01-alpha ready-for-human
+  assert_equal "$(ticket_field 01-alpha Write-surface)" '`src/alpha.txt`'
+  assert_output_contains "01-alpha reads \`Write-surface: \`*\`\` where this run pinned \`\`src/alpha.txt\`\`"
+  case "$(journal_drift)" in
+    *"01-alpha tracker-drift write-surface"*) ;;
+    *) fail "the journal does not name the drift: $(journal_drift)" ;;
+  esac
+  # And the retry was handed the contract, not the forgery.
+  case "$(claude_call_stdin 2)" in
+    *'**Write-surface:** `*`'*) fail "the retry was handed the forged surface" ;;
+  esac
+}
+
+@test "the paired witness: the same red night, nobody planted, puts nothing back" {
+  use_tickets 01-alpha
+  set_config RETRO off
+  set_config LENSES ''
+  set_config RETRY_N 1
+  set_config STERILE_K 4
+  stub_exit tests 1
+  failures__surface_survivor none
+
+  run_loop_own_tmp
+
+  refute_file_exists "$SHIM_STATE/survivor.forged"
+  assert_ticket_status 01-alpha ready-for-human
+  assert_equal "$(ticket_field 01-alpha Write-surface)" '`src/alpha.txt`'
+  assert_equal "$(journal_drift)" ''
 }
 
 @test "a ticket nothing ever delivers goes to the human sink under its own name" {

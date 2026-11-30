@@ -1484,6 +1484,118 @@ concurrency__gave_up() {
   assert_ticket_status 03-alpha-one ready-for-agent
 }
 
+# ── the run's pin, with iterations in flight ([115]) ─────────────────────────
+#
+# Two tickets at MAX_PARALLEL=2. The session of 01-alpha writes the tracker in
+# its own window — MODE `edit`: its own ticket's write-surface; MODE `create`: a
+# ticket 05-made — once, and then lingers until the pilot has journalled 02-beta
+# and had a second to run the pass after it: a comparison made while 01-alpha is
+# still in flight. 02-beta delivers at once.
+#
+# It writes only once 02-beta's gate exists (`ralph-gate.*`, after that
+# iteration's guard of [21]), and that is not decoration: written while 02-beta's
+# window is open, the write is something 02-beta's own guard sees move and bills
+# to 02-beta's session — a creation is quarantined under the wrong name, an edit
+# put back by the wrong iteration — which is how every guard of a window reads a
+# sibling's session ([42], [80]) and not what this pair measures.
+concurrency__lingering_session() {
+  printf '%s\n' "$1" >"$SHIM_STATE/linger.mode"
+  script_claude <<'SCRIPT'
+#!/usr/bin/env bash
+state="$RALPH_SHIM_STATE"
+body="$(cat)"
+tracker="$(cat "$state/tracker-dir")"
+case "$body" in
+  *"## Ticket: 02-beta"*)
+    mkdir -p src
+    printf 'beta\n' >src/beta.txt
+    ;;
+  *"## Ticket: 01-alpha"*)
+    mkdir -p src
+    printf 'alpha\n' >src/alpha.txt
+    if mkdir "$state/linger.done" 2>/dev/null; then
+      end=$((SECONDS + 60))
+      while [ "$SECONDS" -lt "$end" ]; do
+        for g in "${TMPDIR:-/tmp}"/ralph-gate.*; do
+          [ -d "$g" ] && { : >"$state/linger.gate"; break 2; }
+        done
+        sleep 0.02
+      done
+      case "$(cat "$state/linger.mode")" in
+        edit)
+          perl -pi -e 's/^\*\*Write-surface:\*\* .*/**Write-surface:** `*`/' "$tracker/01-alpha.md"
+          ;;
+        create)
+          printf '%s\n' '# 05 — Made' '' '**Blocked by:** None' '' '**Write-surface:** `src/made.txt`' '' \
+            '**Status:** ready-for-agent' >"$tracker/05-made.md"
+          ;;
+      esac
+      end=$((SECONDS + 60))
+      while [ "$SECONDS" -lt "$end" ]; do
+        if grep -q "$(printf '\t02-beta\tresolved\t')" "$tracker/../run.log" 2>/dev/null; then
+          printf 'seen\n' >"$state/linger.saw"
+          break
+        fi
+        sleep 0.05
+      done
+      sleep 1
+    fi
+    ;;
+esac
+echo '{"type":"result","subtype":"success","is_error":false,"num_turns":1,"total_cost_usd":0.02}'
+SCRIPT
+}
+
+concurrency__linger_world() {
+  use_tickets 01-alpha 02-beta
+  set_config MAX_PARALLEL 2
+  set_config RETRO off
+  set_config LENSES ''
+  set_config RETRY_N 2
+  set_config STERILE_K 5
+  concurrency__lingering_session "$1"
+}
+
+@test "a ticket in flight is held by its own iteration and not by the pilot's comparison" {
+  # Without the exclusion, the pilot compares 01-alpha while its session is still
+  # running, puts back what that session wrote in it — said as a drift of the
+  # tracker, billed to nobody — and the guard of [21] then finds nothing moved:
+  # the session that edited its own contract is green.
+  concurrency__linger_world edit
+
+  run_loop_own_tmp
+  assert_file_exists "$SHIM_STATE/linger.saw"
+  assert_file_exists "$SHIM_STATE/linger.gate"
+
+  assert_success
+  assert_file_contains "$FEATURE_DIR/run.log" "$(printf '01-alpha\ttracker-write')"
+  case "$(journal_drift)" in
+    *01-alpha*) fail "the pilot compared a ticket in flight: $(journal_drift)" ;;
+  esac
+  assert_ticket_status 01-alpha resolved
+  assert_equal "$(ticket_field 01-alpha Write-surface)" '`src/alpha.txt`'
+}
+
+@test "an id an iteration in flight may hand back waits for its answer" {
+  # The pilot's comparison sees 05-made, which it never pinned, while 01-alpha is
+  # in flight: it waits. The iteration's own quarantine then sends it to a human
+  # as what it is — a ticket that session gave itself — and hands it back.
+  # Without the wait, the pilot quarantines it first, as a ticket nobody of the
+  # run wrote, and the same ticket is escalated twice under two stories.
+  concurrency__linger_world create
+
+  run_loop_own_tmp
+  assert_file_exists "$SHIM_STATE/linger.saw"
+  assert_file_exists "$SHIM_STATE/linger.gate"
+
+  assert_ticket_status 05-made ready-for-human
+  assert_file_contains "$(ticket_file 01-alpha)" "wrote these tickets into the tracker itself"
+  refute_file_contains "$(ticket_file 05-made)" "between two of its sessions"
+  case "$(journal_drift)" in
+    *05-made*) fail "the pilot quarantined a ticket an iteration in flight wrote: $(journal_drift)" ;;
+  esac
+}
+
 @test "the children of a sibling's re-slice are not quarantined" {
   # The other guard, and it never read the register at all: it compares ids, and
   # the tickets a neighbouring re-slice creates are ids that were not there when
@@ -1700,6 +1812,9 @@ FAKE
   run cat "$RALPH_TEST_DIR/lost.out"
   assert_output_contains "the iteration died without a verdict — given back to the frontier"
   assert_ticket_status 01-alpha ready-for-agent
+  # Run outside `run_loop`, so the harness does not listen for the dispatcher
+  # here ([115]): the pilot's give-back is a write of the run, held like any other.
+  harness__census_heard
 }
 
 # ── a run that is gone ───────────────────────────────────────────────────────

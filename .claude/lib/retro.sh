@@ -161,7 +161,7 @@ RALPH_RETRO_JOURNAL=''
 
 # The briefs this run carries between two attempts at one ticket ([14], [113]): one
 # `key<TAB>brief` line per ticket, the key being the ticket's id and the brief what
-# its last red gate said, both as `retro__escape` writes them — on one line, so
+# its last red gate said, both as `retro_escape` writes them — on one line, so
 # that an entry is a line and a field is a field. Kept escaped, and decoded only by
 # `retro_brief`, on its way into a prompt.
 #
@@ -716,7 +716,11 @@ retro_index() {
 # each as a backslash and a letter. Total and reversible, which is the whole
 # contract: every backslash this writes is followed by `\`, `n`, `t` or `r`, so no
 # other sequence can appear in what it returns, whatever the text carried.
-retro__escape() {
+#
+# Public since [115], with its decoder: what an iteration wrote in the tracker
+# travels in its answer escaped exactly like the brief, and a second caller of a
+# `__` name makes it a public one.
+retro_escape() {
   local text="$1"
   text="${text//\\/\\\\}"
   text="${text//$'\n'/\\n}"
@@ -725,13 +729,13 @@ retro__escape() {
   printf '%s\n' "$text"
 }
 
-# And back, for what `retro__escape` wrote and nothing else. `printf '%b'` is the
+# And back, for what `retro_escape` wrote and nothing else. `printf '%b'` is the
 # whole decoder, and it is exact for that input by construction: `%b` reads `\\`,
 # `\n`, `\t` and `\r` as this module wrote them, and the sequences that would make
 # it do something else — `\c`, which stops the output, an octal `\0NNN` — can only
 # begin at a backslash this module did not write. A text that carried a `\c` of its
 # own arrives here as `\\c`, which `%b` reads as a backslash and a `c`.
-retro__unescape() {
+retro_unescape() {
   printf '%b' "$1"
 }
 
@@ -740,7 +744,7 @@ retro__unescape() {
 # id with every unusual character turned to `_` until [113], when the key was a
 # file name: `a b` and `a_b` were then one brief.)
 retro__brief_key() {
-  retro__escape "$1"
+  retro_escape "$1"
 }
 
 # What this iteration's red branches said, for the next attempt at the same
@@ -766,7 +770,7 @@ retro_keep_brief() {
     text="$text$name said:"$'\n'"$said"$'\n\n'
   done
   [ -n "$text" ] || return 0
-  RALPH_RETRO_BRIEF="$(retro__escape "$text")"
+  RALPH_RETRO_BRIEF="$(retro_escape "$text")"
   return 0
 }
 
@@ -827,7 +831,7 @@ retro_brief() {
     [ -n "$text" ] || return 0
     max="${RETRO_BRIEF_MAX_LINES:-120}"
     case "$max" in '' | *[!0-9]*) max=120 ;; esac
-    retro__unescape "$text" | retro__quote "$max"
+    retro_unescape "$text" | retro__quote "$max"
     return 0
   done
   return 0
@@ -1388,10 +1392,18 @@ retro_run() {
   fi
 
   if [ -n "$escalate" ]; then
+    # A bracket of the run's pin around the one ticket this opens ([115]), after
+    # this retro's session and not around it: the proposal is this run's own
+    # writing, and an id the pin does not carry is one the pilot sends to a
+    # human. Nothing pinned is written here, so nothing is held.
+    tracker_pin_hold
+    result=''
     if result="$(retro__escalate "$ticket" "$escalate")" && [ -n "$result" ]; then
+      tracker_pin_follow "$result"
       retro__log "$ticket: the retro asked for a rule this loop must not write itself — opened $result"
       receipt_note "the retro asked for a rule that would need a gate, a lint or a hook, which this loop does not build on its own: $result is on the human sink"
     else
+      tracker_pin_follow
       receipt_note "the retro asked for a rule that needs a human, and no ticket was opened for it — either one was already waiting or the tracker refused the write"
     fi
   fi

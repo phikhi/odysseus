@@ -209,8 +209,11 @@ tracker__dispatch() {
       # and `tracker__note_write` writes no line for an empty id — which is right:
       # a creation that did not happen is not a write to exempt.
       case "$op" in
-        open_ticket | open_unique) ;;
-        *) tracker__note_write "${1:-}" ;;
+        open_ticket | open_unique) tracker__census "$op" ;;
+        *)
+          tracker__census "$op" "${1:-}"
+          tracker__note_write "${1:-}"
+          ;;
       esac
       out="$("$fn" "$@")" || rc=$?
       [ -z "$out" ] || printf '%s\n' "$out"
@@ -218,6 +221,9 @@ tracker__dispatch() {
       return "$rc"
       ;;
     *)
+      # Every write of the loop is held before it and followed after it, in the
+      # shell that persists ([115]); this is where one that was not gets said.
+      tracker__census "$op" "${1:-}"
       tracker__note_write "${1:-}"
       "$fn" "$@"
       ;;
@@ -663,6 +669,694 @@ tracker_session_rule() {
 # having waited". The two go together: an owner the pack never pinged is not
 # evidence that an attempt failed.
 tracker_field() { tracker__dispatch field "$@"; }
+
+# ── the state of a ticket, as a decision reads it ────────────────────────────
+#
+# One line per ticket — `status<TAB>escalation<TAB>failures<TAB>blocked<TAB>
+# surface<TAB>digest<TAB>id` — with the id last and never first, for the reason
+# `router_sink` puts the id after the field it sorts on ([37]): an id is a file
+# name a session chooses, so everything past the sixth tab is the id, tabs
+# included, and only the fields this pack reads by position come before it, each
+# one flattened.
+#
+# The drain's baseline since [58]/[61], which lived in `router.sh` as
+# `router__tracker_state` until the AFK run needed one of its own ([115]): a `__`
+# name with a second caller is a public one, and the second caller is not in
+# `router.sh`. `Write-surface` joined the four fields on the way. The digest
+# already moved when it did, but the contract the scope-guard judges is the
+# field the run's pin exists for, and a line saying "it reads differently" is
+# not one a human can act on.
+#
+# Every read goes through the dispatcher, so this is the same line on every
+# backend, and its refusal is [82]'s: non-zero when any one of the six could not
+# be read, and the caller pins nothing. A baseline is whole or it is not a
+# baseline — one field filled in with the empty string on a refusal is a ticket
+# that reads as emptied by whoever was last in the tree.
+
+# One value on one line, whatever a session put in it.
+#
+# The positional reads above are only sound if a value cannot carry the
+# separator, and three of these fields are values anybody can write. Flattened
+# rather than trusted: a tab in `Blocked by:` would otherwise shift every column
+# after it and the id would come out of the wrong place. Nothing is lost — the
+# digest is taken on the ticket as it is, so an edit that is *only* whitespace
+# still moves it. By expansion and not through `tr`: the run's pin reads six of
+# these per ticket per comparison, and a fork each is the whole of its cost.
+tracker_flat() {
+  local value="${1:-}"
+  value="${value//$'\t'/ }"
+  printf '%s' "${value//$'\n'/ }"
+}
+
+# The whole of one ticket, as a digest, so that everything nobody named by field
+# is still noticed.
+#
+# `cksum` for the reason every other digest in this pack uses it ([15], [30]): it
+# is arithmetic on bytes and it is on the PATH the preflight witnesses. It is
+# not hard to forge, and what that costs is written where it is paid: a decision
+# that reads the pin reads the pinned *fields*, never this number ([117]).
+#
+# Non-zero when the ticket could not be read, and never a digest of the empty
+# string ([82]). The read has three answers and a pipeline has one status — its
+# last command's — so a tracker that would not answer used to hand this nothing
+# and get back the perfectly good digest of nothing, which is a body that
+# changed under whoever was last in the tree. A ticket that is genuinely not
+# there is the other answer and keeps its digest of nothing: every caller asks
+# the list of ids before it asks whether a ticket is gone.
+tracker_digest() {
+  local id="${1:-}" body rc=0
+  [ -n "$id" ] || return 2
+  body="$(tracker_read_ticket "$id" 2>/dev/null)" || rc=$?
+  case "$rc" in
+    0 | 1) ;;
+    *) return 1 ;;
+  esac
+  printf '%s\n' "$body" | cksum | awk '{ print $1 "." $2 }'
+}
+
+# One field, or a refusal: `0` and `1` are both values here — a field the ticket
+# does not carry, a ticket that is not there — and anything else is "nothing
+# here could tell" ([82]).
+tracker__known() {
+  local value rc=0
+  value="$(tracker_field "$1" "$2" 2>/dev/null)" || rc=$?
+  case "$rc" in
+    0 | 1) ;;
+    *) return 1 ;;
+  esac
+  printf '%s' "$value"
+}
+
+# The state line of one ticket.
+tracker_state_of() {
+  local id="${1:-}" status escalation failures blocked surface digest
+  [ -n "$id" ] || return 1
+  status="$(tracker__known "$id" Status)" || return 1
+  escalation="$(tracker__known "$id" Escalation)" || return 1
+  failures="$(tracker__known "$id" Failures)" || return 1
+  blocked="$(tracker__known "$id" 'Blocked by')" || return 1
+  surface="$(tracker__known "$id" 'Write-surface')" || return 1
+  digest="$(tracker_digest "$id")" || return 1
+  status="${status//[$'\t\n']/ }"
+  escalation="${escalation//[$'\t\n']/ }"
+  failures="${failures//[$'\t\n']/ }"
+  blocked="${blocked//[$'\t\n']/ }"
+  surface="${surface//[$'\t\n']/ }"
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$status" "$escalation" "$failures" \
+    "$blocked" "$surface" "$digest" "$id"
+}
+
+# Every ticket's state line, in the order the backend lists them. The list itself
+# is refused rather than read as empty ([59], [18]): a tracker that would not
+# list its tickets gave an empty baseline, which pins as "no tickets" — and every
+# ticket afterwards reads as one that appeared.
+tracker_state() {
+  local ids id
+  ids="$(tracker_ids)" || return 1
+  proc_lines "$ids"
+  for id in ${PROC_LINES[@]+"${PROC_LINES[@]}"}; do
+    [ -n "$id" ] || continue
+    tracker_state_of "$id" || return 1
+  done
+  return 0
+}
+
+# ── the tracker this run judges, pinned once ([115]) ─────────────────────────
+#
+# The snapshot of [21] is taken before a session and put back after it, so it
+# holds what a session writes **during its window** and nothing of what is
+# written **between two**. Measured by the pass of 28/11/2026: a process left
+# behind by one session rewrote the `Write-surface:` of the next ticket after the
+# first window closed and before the second opened, and the second ticket was
+# judged against `*`, folded and resolved without a word (O2); a `Status:
+# resolved` written the same way took a ticket nobody had attempted off the
+# frontier for good (O3). The drain had the missing shape the whole time —
+# `router_pin` — and the AFK run never had a pin wider than one session.
+#
+# So the run takes one, once, in the pilot: every ticket's state line, and the
+# snapshot that holds them, in variables of the pilot that every iteration
+# inherits at the fork and no session is ever handed. Never a file: a file under
+# `$TMPDIR` is one a session enumerates ([80]).
+#
+# What keeps it true is two operations and one rule.
+#
+#   hold IDS    before the loop writes a ticket: what it says now is compared to
+#               what this run pinned, and a divergence is put back — from the
+#               snapshot that holds the pinned state, by the verb of [73], which
+#               invents nothing — and said, field by field, both values cited.
+#               Before and not after, because every write of an adapter is a
+#               read, a change and a write: the loop's own write would otherwise
+#               carry somebody else's edit into what it then pins as its own.
+#   follow IDS  after the loop wrote them: they are read again, one snapshot is
+#               taken that holds them, and the pin follows. The ids the loop
+#               itself created ride in it too, and nothing else does.
+#
+#   The rule: **nothing but a session runs between a hold and its follow**, and
+#   no session either. What a process writes in between is absorbed — a race on
+#   a write of the loop, milliseconds wide, and never a window. A bracket that
+#   spanned a session would turn the race back into the window this closes, so
+#   the brackets are where the writes are and nowhere wider: the re-slice holds
+#   its parent after its planning session, the retro around each proposal after
+#   its own session.
+#
+# **Why the brackets are at the call sites and the dispatcher only counts them.**
+# The dispatcher is the one place every write goes through, and it was the place
+# the triage of this ticket chose. It cannot be the place a write is *followed*:
+# a fork hands nothing back but what it prints, and a third of the loop's writes
+# happen in one — `count="$(tracker_bump_failures …)"`, `printf … |
+# tracker_append_note` — so a pin refreshed in there dies with the subshell, and
+# the next hold, in the shell that forked it, reads the loop's own bump as
+# somebody else's edit and puts it back. Measured on the first draft. So the
+# hold and the follow are in the shell that persists — the pilot, or the
+# iteration — and the dispatcher keeps the half it can keep: every write of the
+# loop that is not inside a bracket, or that touches a pinned ticket the bracket
+# did not hold, is **said** (`tracker__census`). A write said there is one the pin
+# will not follow, and the next comparison will put it back.
+#
+# **Two shells, one pin.** The pilot holds the copy the night decides on. An
+# iteration holds the copy it was forked with, brackets its own writes in it,
+# and hands back what it wrote in its answer ([98]): the state lines of the
+# tickets it wrote or created and the one snapshot that holds them, landed by the
+# pilot (`tracker_pin_land`) through a function that touches nothing
+# (`tracker__pin_merge`). A ticket in flight is held by its own iteration and by
+# nothing else — the pilot leaves it alone until the answer is in, and the
+# collision of [113] makes sure there is never a second iteration on it. An id
+# the pin does not carry is either one an iteration in flight is about to hand
+# back or one nobody of this run wrote; the pilot waits for the answers before it
+# decides which.
+#
+# **What is deliberately not read.** The register of [13] — the `mktemp` [80]
+# measured forgeable — is read by none of this. The guard of [21] keeps it for
+# what it does today.
+
+TRACKER__PIN=''
+TRACKER__PIN_POSED=0
+# The snapshots, by key, in two arrays because a listing is many lines. One empty
+# slot each at source time and not an empty array: on bash 3.2 an empty array
+# named indirectly is unbound under `set -u`, and every global of this pack is
+# read by name once a shell has sourced it ([89]'s census, `test/smoke.bats`).
+# No key is ever the empty string, so the slot is never found, and the first
+# sweep drops it.
+TRACKER__SNAP_KEYS=('')
+TRACKER__SNAP_TEXTS=('')
+TRACKER__HELD=''
+TRACKER__OPEN=0
+TRACKER__WROTE=''
+# What the comparisons said, one `subject<TAB>outcome<TAB>sentence` per line, for
+# the caller to put on the run's output and in its journal. Appended to and never
+# printed here: a hold runs in the shell that persists, and a line printed from
+# there is a line its caller would have to capture in a subshell — which is the
+# one thing a hold may not be called in.
+TRACKER_PIN_SAID=''
+# What an iteration hands back, set by `tracker_pin_answer`.
+TRACKER_PIN_LINES=''
+TRACKER_PIN_SNAP=''
+# The ids the tracker holds and the pin does not carry, set by
+# `tracker_pin_hold_all` for the pilot to decide on.
+TRACKER_PIN_UNKNOWN=''
+
+# The key a snapshot is filed under: its own digest, so that two readings of an
+# unchanged tracker are one entry and a pin line can name the snapshot it was
+# taken with without carrying it.
+tracker__snap_key() {
+  printf '%s\n' "$1" | cksum | awk '{ print $1 "." $2 }'
+}
+
+# The snapshot filed under KEY, on stdout; non-zero when this shell holds none.
+tracker__snap_text() {
+  local key="$1" i=0 n="${#TRACKER__SNAP_KEYS[@]}"
+  while [ "$i" -lt "$n" ]; do
+    if [ "${TRACKER__SNAP_KEYS[$i]}" = "$key" ]; then
+      printf '%s\n' "${TRACKER__SNAP_TEXTS[$i]}"
+      return 0
+    fi
+    i=$((i + 1))
+  done
+  return 1
+}
+
+tracker__snap_add() {
+  local key="$1" text="$2"
+  [ "$key" != - ] || return 0
+  tracker__snap_text "$key" >/dev/null && return 0
+  TRACKER__SNAP_KEYS+=("$key")
+  TRACKER__SNAP_TEXTS+=("$text")
+}
+
+# Every snapshot no pin line names any more, dropped. A night of a remote
+# backend takes one listing per bracket, and a listing is every body of the
+# tracker.
+tracker__snap_sweep() {
+  local keys=() texts=() i=0 n="${#TRACKER__SNAP_KEYS[@]}"
+  while [ "$i" -lt "$n" ]; do
+    case $'\n'"$TRACKER__PIN" in
+      *$'\n'"${TRACKER__SNAP_KEYS[$i]}"$'\t'*)
+        keys+=("${TRACKER__SNAP_KEYS[$i]}")
+        texts+=("${TRACKER__SNAP_TEXTS[$i]}")
+        ;;
+    esac
+    i=$((i + 1))
+  done
+  TRACKER__SNAP_KEYS=(${keys[@]+"${keys[@]}"})
+  TRACKER__SNAP_TEXTS=(${texts[@]+"${texts[@]}"})
+}
+
+# A pin line is `key<TAB>` and a state line; the id is everything past the
+# seventh tab.
+tracker__pin_line_id() {
+  local id="$1" n
+  for n in 1 2 3 4 5 6 7; do
+    case "$id" in
+      *$'\t'*) id="${id#*$'\t'}" ;;
+      *) return 1 ;;
+    esac
+  done
+  printf '%s' "$id"
+}
+
+# The pin line of one ticket in PIN, on stdout; non-zero when it carries none.
+#
+# Walked by expansion and never through `proc_lines`: the dispatcher asks this on
+# every write (`tracker__census`), and a caller walking `PROC_LINES` of its own
+# around a write would find the list replaced under it.
+tracker__pin_find() {
+  local rest="$1" want="$2" line id n
+  while [ -n "$rest" ]; do
+    case "$rest" in
+      *$'\n'*) line="${rest%%$'\n'*}" rest="${rest#*$'\n'}" ;;
+      *) line="$rest" rest='' ;;
+    esac
+    id="$line"
+    for n in 1 2 3 4 5 6 7; do
+      case "$id" in
+        *$'\t'*) id="${id#*$'\t'}" ;;
+        *) id='' ;;
+      esac
+    done
+    if [ -n "$id" ] && [ "$id" = "$want" ]; then
+      printf '%s\n' "$line"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# PIN with every line of LINES put in: a ticket it already carries is replaced in
+# place, a new one is added at the end. Pure — it reads nothing but its two
+# arguments and writes nothing but its answer — because two shells apply it, and
+# a test can then hold it to exactly what it is.
+tracker__pin_merge() {
+  local pin="$1" new="$2" line id fresh ids=$'\n' out='' put
+  proc_lines "$new"
+  for line in ${PROC_LINES[@]+"${PROC_LINES[@]}"}; do
+    id="$(tracker__pin_line_id "$line")" || continue
+    ids="$ids$id"$'\n'
+  done
+  proc_lines "$pin"
+  for line in ${PROC_LINES[@]+"${PROC_LINES[@]}"}; do
+    id="$(tracker__pin_line_id "$line")" || continue
+    case "$ids" in
+      *$'\n'"$id"$'\n'*)
+        put="$(tracker__pin_find "$new" "$id")" || put="$line"
+        out="$out$put"$'\n'
+        ids="${ids/$'\n'"$id"$'\n'/$'\n'}"
+        ;;
+      *) out="$out$line"$'\n' ;;
+    esac
+  done
+  proc_lines "$new"
+  for line in ${PROC_LINES[@]+"${PROC_LINES[@]}"}; do
+    id="$(tracker__pin_line_id "$line")" || continue
+    case "$ids" in
+      *$'\n'"$id"$'\n'*)
+        out="$out$line"$'\n'
+        ids="${ids/$'\n'"$id"$'\n'/$'\n'}"
+        ;;
+    esac
+  done
+  printf '%s' "$out"
+}
+
+# One finding, kept for the caller to say.
+tracker__pin_say() {
+  TRACKER_PIN_SAID="$TRACKER_PIN_SAID$1"$'\t'"$2"$'\t'"$3"$'\n'
+}
+
+# Whether a pin of this run is posed in this shell. The drain never poses one —
+# `router_pin` is its own — so nothing below changes a thing on that path.
+tracker_pin_posed() {
+  [ "$TRACKER__PIN_POSED" = 1 ]
+}
+
+# The pinned state line of a ticket — the access [117]'s readers use, and never
+# the variable.
+tracker_pin_line() {
+  local line
+  tracker_pin_posed || return 1
+  line="$(tracker__pin_find "$TRACKER__PIN" "${1:-}")" || return 1
+  printf '%s\n' "${line#*$'\t'}"
+}
+
+# One pinned field of a ticket, by the name `tracker_field` takes. Non-zero when
+# nothing pinned it, which a reader must not read as an empty field.
+tracker_pin_field() {
+  local line rest n
+  line="$(tracker_pin_line "${1:-}")" || return 1
+  case "${2:-}" in
+    Status) n=1 ;;
+    Escalation) n=2 ;;
+    Failures) n=3 ;;
+    'Blocked by') n=4 ;;
+    Write-surface) n=5 ;;
+    *) return 1 ;;
+  esac
+  rest="$line"
+  while [ "$n" -gt 1 ]; do
+    rest="${rest#*$'\t'}"
+    n=$((n - 1))
+  done
+  printf '%s\n' "${rest%%$'\t'*}"
+}
+
+# The ids the pin carries, one per line.
+tracker_pin_ids() {
+  local line id
+  tracker_pin_posed || return 0
+  proc_lines "$TRACKER__PIN"
+  for line in ${PROC_LINES[@]+"${PROC_LINES[@]}"}; do
+    id="$(tracker__pin_line_id "$line")" || continue
+    printf '%s\n' "$id"
+  done
+}
+
+# The pin of this run, taken once by the pilot ([115]): after the preflight and
+# before the first session, freshly — `tracker_cache_prime` first, because a
+# reading served from a cache sees nothing move ([73]'s first trap) — and through
+# the dispatcher, so that it means the same on every backend.
+#
+# Non-zero when any read refused, and then nothing is pinned: the caller says so
+# and does not grind, for `router_pin`'s reason since [82]. A pin is never a
+# field read as empty on a refusal.
+#
+# The snapshot first and the states after: a write landing between the two is
+# then in the states and not in the snapshot, which costs a remise that cannot
+# reach it later — said when it happens — rather than a remise that would put
+# back the write itself. A backend that takes no snapshot ([73]) is pinned all
+# the same, under the key `-`: its divergences are named and nothing can be put
+# back, which is the posture [70] settled for a zone nothing here guards.
+#
+# It opens a bracket on every ticket it pinned: the sweep of [12] writes next, and
+# it writes what this just read.
+tracker_pin_take() {
+  local snap key state line pin='' ids
+  TRACKER__PIN_POSED=0
+  tracker_cache_prime 2>/dev/null || true
+  snap="$(tracker_snapshot 2>/dev/null)" || snap=''
+  state="$(tracker_state)" || return 1
+  key=-
+  [ -z "$snap" ] || key="$(tracker__snap_key "$snap")"
+  proc_lines "$state"
+  for line in ${PROC_LINES[@]+"${PROC_LINES[@]}"}; do
+    pin="$pin$key"$'\t'"$line"$'\n'
+  done
+  TRACKER__PIN="$pin"
+  TRACKER__SNAP_KEYS=()
+  TRACKER__SNAP_TEXTS=()
+  tracker__snap_add "$key" "$snap"
+  TRACKER__WROTE=''
+  TRACKER__PIN_POSED=1
+  ids="$(tracker_pin_ids)"
+  TRACKER__HELD="$ids"$'\n'
+  TRACKER__OPEN=1
+  return 0
+}
+
+# A shell that was just forked starts with nothing held and nothing written: an
+# iteration inherits the pilot's pin and none of the pilot's bookkeeping.
+tracker_pin_fresh() {
+  TRACKER__HELD=''
+  TRACKER__OPEN=0
+  TRACKER__WROTE=''
+  TRACKER_PIN_SAID=''
+  TRACKER_PIN_LINES=''
+  TRACKER_PIN_SNAP=''
+}
+
+# Hold IDS before the loop writes them: compared to the pin, put back where they
+# diverge, said. An id the pin does not carry has nothing to be compared to and
+# is held all the same — a ticket a session created, which the quarantine is
+# about to write. Must run in the shell that persists, never in a substitution:
+# what it holds is what the dispatcher counts against.
+tracker_pin_hold() {
+  local id now_ids
+  tracker_pin_posed || return 0
+  tracker_cache_prime 2>/dev/null || true
+  TRACKER__OPEN=1
+  TRACKER__HELD=''
+  [ "$#" -gt 0 ] || return 0
+  now_ids="$(tracker_ids 2>/dev/null)" || now_ids=''
+  for id in "$@"; do
+    [ -n "$id" ] || continue
+    TRACKER__HELD="$TRACKER__HELD$id"$'\n'
+    tracker__pin_keep "$id" "$now_ids"
+  done
+  return 0
+}
+
+# The same for every ticket the pin carries but SKIP (one id per line: the
+# tickets in flight, which their own iterations hold), and the ids the tracker
+# holds that the pin does not carry, in `TRACKER_PIN_UNKNOWN`. The pilot's
+# comparison, once a pass, before the frontier is read. Non-zero when the tracker
+# would not list its tickets: nothing was compared, and that is said.
+tracker_pin_hold_all() {
+  local skip=$'\n'"${1:-}"$'\n' now_ids id ids
+  TRACKER_PIN_UNKNOWN=''
+  tracker_pin_posed || return 0
+  tracker_cache_prime 2>/dev/null || true
+  TRACKER__OPEN=1
+  TRACKER__HELD=''
+  if ! now_ids="$(tracker_ids 2>/dev/null)"; then
+    tracker__pin_say - tracker-drift 'the tracker would not list its tickets, so nothing this run pinned could be compared with what it says now — in particular, not that it says what this run pinned'
+    return 1
+  fi
+  ids="$(tracker_pin_ids)"
+  proc_lines "$ids"
+  for id in ${PROC_LINES[@]+"${PROC_LINES[@]}"}; do
+    case "$skip" in *$'\n'"$id"$'\n'*) continue ;; esac
+    TRACKER__HELD="$TRACKER__HELD$id"$'\n'
+    tracker__pin_keep "$id" "$now_ids"
+  done
+  proc_lines "$now_ids"
+  for id in ${PROC_LINES[@]+"${PROC_LINES[@]}"}; do
+    case "$skip" in *$'\n'"$id"$'\n'*) continue ;; esac
+    case $'\n'"$ids"$'\n' in *$'\n'"$id"$'\n'*) continue ;; esac
+    TRACKER__HELD="$TRACKER__HELD$id"$'\n'
+    TRACKER_PIN_UNKNOWN="$TRACKER_PIN_UNKNOWN$id"$'\n'
+  done
+  return 0
+}
+
+# One ticket, compared with the pin and put back. Every divergence is a line,
+# field by field and both values cited — a human who edited that ticket in the
+# night finds what they wrote there, and nowhere else, since the ticket itself
+# is put back.
+tracker__pin_keep() {
+  local id="$1" now_ids="$2" was key snap now rc=0 said=0 after
+  local w_status w_esc w_fail w_block w_surface w_digest
+  local n_status n_esc n_fail n_block n_surface n_digest
+  was="$(tracker__pin_find "$TRACKER__PIN" "$id")" || return 0
+  key="${was%%$'\t'*}"
+  was="${was#*$'\t'}"
+
+  case $'\n'"$now_ids"$'\n' in
+    *$'\n'"$id"$'\n'*) ;;
+    *) rc=1 ;;
+  esac
+  if [ "$rc" = 1 ]; then
+    tracker__pin_say "$id" 'tracker-drift gone' "$id is gone from the tracker, and it was there when this run pinned it. Put back from what this run pinned where the backend can recreate a ticket — a ticket that left the tracker this way was judged by nothing."
+    tracker__pin_put_back "$id" "$key" "$was" || true
+    return 0
+  fi
+
+  if ! now="$(tracker_state_of "$id")"; then
+    tracker__pin_say "$id" 'tracker-drift unreadable' "$id could not be read from the tracker, so nothing here can say whether it still reads as this run pinned it — and nothing is put back on a state nobody read."
+    return 0
+  fi
+  [ "$now" != "$was" ] || return 0
+
+  tracker__pin_fields "$was" w_status w_esc w_fail w_block w_surface w_digest
+  tracker__pin_fields "$now" n_status n_esc n_fail n_block n_surface n_digest
+  tracker__pin_named "$id" status Status "$w_status" "$n_status" && said=1
+  tracker__pin_named "$id" escalation Escalation "$w_esc" "$n_esc" && said=1
+  tracker__pin_named "$id" failures Failures "$w_fail" "$n_fail" && said=1
+  tracker__pin_named "$id" blocked 'Blocked by' "$w_block" "$n_block" && said=1
+  tracker__pin_named "$id" write-surface Write-surface "$w_surface" "$n_surface" && said=1
+  if [ "$said" = 0 ] && [ "$n_digest" != "$w_digest" ]; then
+    tracker__pin_say "$id" 'tracker-drift body' "$id reads differently from what this run pinned, and none of the fields it decides on moved: what changed is the rest of the ticket, which is a prompt. Put back from what this run pinned."
+  fi
+  tracker__pin_put_back "$id" "$key" "$was" || true
+}
+
+# Split a state line into six names of the caller. By expansion: a field may be
+# empty, and `proc_split` would close the gap ([112]).
+tracker__pin_fields() {
+  local rest="$1" name
+  shift
+  for name in "$@"; do
+    printf -v "$name" '%s' "${rest%%$'\t'*}"
+    rest="${rest#*$'\t'}"
+  done
+}
+
+# Said when the field moved; non-zero when it did not.
+tracker__pin_named() {
+  local id="$1" word="$2" field="$3" was="$4" now="$5"
+  [ "$now" != "$was" ] || return 1
+  tracker__pin_say "$id" "tracker-drift $word" "$id reads \`$field: ${now:-nothing}\` where this run pinned \`${was:-nothing}\`, and no write of this run put it there. Put back to what this run pinned: the loop decides on the tracker as it took it, and what was written in its place is in this line and nowhere else."
+  return 0
+}
+
+# Put one ticket back from the snapshot its pin line names, and check that it
+# now reads as pinned. Said when it could not be.
+tracker__pin_put_back() {
+  local id="$1" key="$2" was="$3" snap after
+  if [ "$key" = - ] || ! snap="$(tracker__snap_text "$key")"; then
+    tracker__pin_say "$id" 'tracker-drift restore-failed' "$id could not be put back: this backend took no snapshot this run could restore it from, so it is where it was left, and nothing judged what it says."
+    return 1
+  fi
+  if ! tracker_snapshot_restore "$id" "$snap" >/dev/null 2>&1; then
+    tracker__pin_say "$id" 'tracker-drift restore-failed' "$id could not be put back to what this run pinned — the backend refused the restore. It is where it was left, and nothing judged what it says."
+    return 1
+  fi
+  after="$(tracker_state_of "$id")" || after=''
+  if [ "$after" != "$was" ]; then
+    tracker__pin_say "$id" 'tracker-drift restore-failed' "$id was put back from what this run pinned and still does not read as pinned — something wrote it again in between, or the snapshot did not hold what the pin says. It is where it was left."
+    return 1
+  fi
+  return 0
+}
+
+# Follow IDS after the loop wrote them: one snapshot, then their state lines,
+# into the pin; and into what this shell wrote, for an iteration's answer.
+# Closes the bracket whatever it is handed — with nothing, it reads nothing.
+#
+# The snapshot first, for `tracker_pin_take`'s reason. A ticket that cannot be
+# read keeps the line it had: the pin then reads the loop's own write as a
+# divergence at the next comparison and says so, which is loud and wrong, and is
+# what a tracker that stopped answering in the middle of a write costs.
+tracker_pin_follow() {
+  local id snap key line lines='' seen=$'\n'
+  tracker_pin_posed || return 0
+  TRACKER__OPEN=0
+  TRACKER__HELD=''
+  [ "$#" -gt 0 ] || return 0
+  snap="$(tracker_snapshot 2>/dev/null)" || snap=''
+  key=-
+  [ -z "$snap" ] || key="$(tracker__snap_key "$snap")"
+  for id in "$@"; do
+    [ -n "$id" ] || continue
+    case "$seen" in *$'\n'"$id"$'\n'*) continue ;; esac
+    seen="$seen$id"$'\n'
+    if ! line="$(tracker_state_of "$id")"; then
+      tracker__pin_say "$id" 'tracker-drift unreadable' "$id could not be read back after this run wrote it, so this run's pin still holds what it said before — and the next comparison will read this run's own write as somebody else's."
+      continue
+    fi
+    lines="$lines$key"$'\t'"$line"$'\n'
+    case $'\n'"$TRACKER__WROTE" in
+      *$'\n'"$id"$'\n'*) ;;
+      *) TRACKER__WROTE="$TRACKER__WROTE$id"$'\n' ;;
+    esac
+  done
+  [ -n "$lines" ] || return 0
+  tracker__snap_add "$key" "$snap"
+  TRACKER__PIN="$(tracker__pin_merge "$TRACKER__PIN" "$lines")"
+  tracker__snap_sweep
+  return 0
+}
+
+# What an iteration hands back ([98]): every ticket it wrote, held and followed
+# once more as one reading, so that the lines it returns all name one snapshot —
+# `TRACKER_PIN_LINES` and `TRACKER_PIN_SNAP`, empty when it wrote nothing. The
+# hold is not a formality: the retro runs a session after the last write of the
+# failure policy, and a ticket written during it is put back here, before the
+# answer carries it.
+tracker_pin_answer() {
+  local line id lines='' key
+  TRACKER_PIN_LINES=''
+  TRACKER_PIN_SNAP=''
+  tracker_pin_posed || return 0
+  [ -n "$TRACKER__WROTE" ] || return 0
+  proc_lines "$TRACKER__WROTE"
+  set -- ${PROC_LINES[@]+"${PROC_LINES[@]}"}
+  tracker_pin_hold "$@"
+  tracker_pin_follow "$@"
+  key=''
+  for id in "$@"; do
+    line="$(tracker__pin_find "$TRACKER__PIN" "$id")" || continue
+    [ -n "$key" ] || key="${line%%$'\t'*}"
+    [ "${line%%$'\t'*}" = "$key" ] || continue
+    lines="$lines$line"$'\n'
+  done
+  [ -n "$lines" ] || return 0
+  TRACKER_PIN_LINES="$lines"
+  if [ "$key" != - ]; then
+    TRACKER_PIN_SNAP="$(tracker__snap_text "$key")" || TRACKER_PIN_SNAP=''
+  fi
+  return 0
+}
+
+# The pilot lands what an iteration on TICKET handed back: LINES, every one of
+# them naming the snapshot SNAP. Two refusals, both said and neither guessed
+# around. An answer whose lines do not name the snapshot it carries does not hold
+# together, and none of it is landed. A line about a ticket that is neither the
+# iteration's own nor one the pin does not carry is not one a fork writes ([115]:
+# a fork writes its ticket and the ids it creates), and it alone is refused.
+tracker_pin_land() {
+  local ticket="$1" lines="$2" snap="${3:-}" key line id ok=''
+  tracker_pin_posed || return 0
+  [ -n "$lines" ] || return 0
+  key=-
+  [ -z "$snap" ] || key="$(tracker__snap_key "$snap")"
+  proc_lines "$lines"
+  for line in ${PROC_LINES[@]+"${PROC_LINES[@]}"}; do
+    if ! id="$(tracker__pin_line_id "$line")" || [ "${line%%$'\t'*}" != "$key" ]; then
+      tracker__pin_say "$ticket" 'tracker-drift answer' "the iteration on $ticket handed back a reading of the tracker that does not hold together, so none of it is pinned: what it wrote reads as somebody else's at the next comparison, and is put back there."
+      return 1
+    fi
+  done
+  proc_lines "$lines"
+  for line in ${PROC_LINES[@]+"${PROC_LINES[@]}"}; do
+    id="$(tracker__pin_line_id "$line")" || continue
+    if [ "$id" != "$ticket" ] && tracker__pin_find "$TRACKER__PIN" "$id" >/dev/null; then
+      tracker__pin_say "$id" 'tracker-drift answer' "the iteration on $ticket handed back $id, a ticket this run had pinned and that iteration was not on — a fork writes its own ticket and the ones it creates — so that line is not pinned."
+      continue
+    fi
+    ok="$ok$line"$'\n'
+  done
+  [ -n "$ok" ] || return 0
+  tracker__snap_add "$key" "$snap"
+  TRACKER__PIN="$(tracker__pin_merge "$TRACKER__PIN" "$ok")"
+  tracker__snap_sweep
+  return 0
+}
+
+# The dispatcher's half ([115]): a write of the loop that no bracket held, said.
+# Only while a pin of this run is posed, so the drain and a bare `pack_run` never
+# hear it. The verb of the remise itself is the one write that is never counted:
+# it writes what a snapshot holds, which is what a pin is made of.
+tracker__census() {
+  local op="$1" id="${2:-}"
+  tracker_pin_posed || return 0
+  case "$op" in snapshot_restore) return 0 ;; esac
+  if [ "$TRACKER__OPEN" = 1 ]; then
+    case "$op" in open_ticket | open_unique) return 0 ;; esac
+    tracker__pin_find "$TRACKER__PIN" "$id" >/dev/null || return 0
+    case $'\n'"$TRACKER__HELD" in *$'\n'"$id"$'\n'*) return 0 ;; esac
+  fi
+  printf 'tracker: %s on %s is a write of this run that no bracket held — the pin of this run will not follow it, and the next comparison puts it back\n' \
+    "$op" "${id:-a new ticket}" >&2
+  return 0
+}
 
 # ── the name a backend has to refuse, and where it says so ───────────────────
 #

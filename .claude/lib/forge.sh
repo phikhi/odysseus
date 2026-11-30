@@ -91,7 +91,7 @@
 # how every consumer in this pack reads the tracker — `$(tracker_ids)`,
 # `$(tracker_field ...)`, a heredoc fed by one. So a caller that asks for six things
 # about forty tickets pays forty listings and not one, whatever this memo does:
-# `router__tracker_state` does that once per drained ticket ([58]/[61]), and
+# `tracker_state` (the drain's pin) does that once per drained ticket ([58]/[61]), and
 # `gate__surface_owner` walks the ids asking each one for its write-surface. Order
 # of magnitude on a tracker of forty: **one** request for a frontier scan, forty-one
 # for a scope overflow into an undeclared path, two hundred and forty for one ticket

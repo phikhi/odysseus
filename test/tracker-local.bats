@@ -1118,3 +1118,108 @@ tracker_ids >/dev/null
   assert_success
   assert_output_contains "register:[]"
 }
+
+# ── the run's pin ([115]) ────────────────────────────────────────────────────
+
+@test "a ticket's state line carries its write-surface, flattened, and the id last" {
+  pack_run 'tracker_state_of 02-beta'
+  assert_success
+  assert_equal "$output" "ready-for-agent			None	\`src/beta.txt\`	$(sed 's/x/x/' "$(ticket_file 02-beta)" | cksum | awk '{ print $1 "." $2 }')	02-beta"
+}
+
+@test "the pin is merged by a function that reads nothing but its arguments" {
+  # Replaced in place, added at the end, the rest left as it was — and nothing
+  # read off the tracker: the arguments name tickets this one does not hold.
+  pack_run 'tracker__pin_merge "$(printf "k1\ta\tb\tc\td\te\tf\tx-one\nk1\ta\tb\tc\td\te\tf\tx-two\n")" "$(printf "k2\tA\tB\tC\tD\tE\tF\tx-two\nk2\tN\tN\tN\tN\tN\tN\tx-new\n")"'
+  assert_success
+  assert_equal "$output" "$(printf 'k1\ta\tb\tc\td\te\tf\tx-one\nk2\tA\tB\tC\tD\tE\tF\tx-two\nk2\tN\tN\tN\tN\tN\tN\tx-new')"
+}
+
+@test "a pin taken on a tracker that refused a read pins nothing" {
+  # [82]'s rule, which `router_pin` has kept since: a field nobody could read is
+  # not an empty field, and a run that pinned one would decide on it all night.
+  pack_run 'tracker_field() { [ "$2" != Failures ] || return 2; tracker__dispatch field "$@"; }
+    if tracker_pin_take; then echo taken; else echo refused; fi
+    if tracker_pin_posed; then echo posed; else echo unposed; fi
+    tracker_pin_line 01-alpha || echo no-line'
+  assert_success
+  assert_output_contains refused
+  assert_output_contains unposed
+  assert_output_contains no-line
+  refute_output_contains taken
+}
+
+@test "a ticket rewritten after the pin is put back from it, and both values are said" {
+  pack_run 'tracker_pin_take; tracker_pin_follow
+    perl -pi -e "s/^\*\*Write-surface:\*\* .*/**Write-surface:** \`*\`/" "$(tracker_local__path 02-beta)"
+    tracker_pin_hold 02-beta
+    tracker_mark_ready 02-beta
+    tracker_pin_follow 02-beta
+    printf "%s" "$TRACKER_PIN_SAID"
+    printf "pinned:%s\n" "$(tracker_pin_field 02-beta Write-surface)"'
+  assert_success
+  assert_output_contains "$(printf '02-beta\ttracker-drift write-surface\t02-beta reads `Write-surface: `*`` where this run pinned ``src/beta.txt``')"
+  assert_output_contains 'pinned:`src/beta.txt`'
+  assert_equal "$(ticket_field 02-beta Write-surface)" '`src/beta.txt`'
+}
+
+@test "a ticket gone from the tracker is put back where the backend can recreate it, and said" {
+  pack_run 'tracker_pin_take; tracker_pin_follow
+    rm -f "$(tracker_local__path 02-beta)"
+    tracker_pin_hold_all ""
+    printf "%s" "$TRACKER_PIN_SAID"'
+  assert_success
+  assert_output_contains "$(printf '02-beta\ttracker-drift gone\t')"
+  refute_output_contains "restore-failed"
+  assert_ticket_status 02-beta ready-for-agent
+}
+
+@test "an id the pin does not carry is named for the pilot, and nothing is put back for it" {
+  pack_run 'tracker_pin_take; tracker_pin_follow
+    cp "$(tracker_local__path 01-alpha)" "$(dirname "$(tracker_local__path 01-alpha)")/10-new.md"
+    tracker_pin_hold_all "$(printf "01-alpha\n")"
+    printf "unknown:[%s]\n" "$TRACKER_PIN_UNKNOWN"
+    printf "said:[%s]\n" "$TRACKER_PIN_SAID"'
+  assert_success
+  assert_output_contains "unknown:[10-new"
+  assert_output_contains "said:[]"
+}
+
+@test "a write of the loop that no bracket held is said, and one that a bracket held is not" {
+  # The dispatcher's half ([115]): it is the one place every write goes through,
+  # and it cannot follow a write made in a substitution — so it says the ones
+  # nobody bracketed. Outside a run's pin it says nothing at all: that is the
+  # drain, and every bare `pack_run` of this suite.
+  pack_run 'tracker_mark_ready 01-alpha 2>&1; echo bare-done
+    tracker_pin_take; tracker_pin_follow
+    tracker_mark_ready 02-beta 2>&1
+    tracker_pin_hold 01-alpha
+    tracker_mark_ready 01-alpha 2>&1
+    printf "body\n" | tracker_open_ticket made "Made" >/dev/null 2>&1
+    tracker_pin_follow 01-alpha
+    echo end'
+  assert_success
+  assert_output_contains "mark_ready on 02-beta is a write of this run that no bracket held"
+  refute_output_contains "mark_ready on 01-alpha is a write"
+  refute_output_contains "a new ticket is a write"
+  [ "$(printf '%s\n' "$output" | grep -c 'no bracket held')" = 1 ] || fail "said more than once: $output"
+}
+
+@test "a landing names the snapshot it carries, and a ticket of somebody else's is refused" {
+  pack_run 'tracker_pin_take; tracker_pin_follow
+    snap="$(tracker_snapshot)"
+    key="$(printf "%s\n" "$snap" | cksum | awk "{ print \$1 \".\" \$2 }")"
+    tracker_pin_land 01-alpha "$(printf "other\tx\t\t\t\t\td\t01-alpha\n")" "$snap" || echo refused-whole
+    tracker_pin_land 01-alpha "$(printf "%s\tclaimed\t\t\t\t\td\t01-alpha\n%s\tresolved\t\t\t\t\td\t02-beta\n%s\tready-for-human\t\t\t\t\td\t99-made\n" "$key" "$key" "$key")" "$snap"
+    printf "said:%s" "$TRACKER_PIN_SAID"
+    printf "alpha:%s\n" "$(tracker_pin_field 01-alpha Status)"
+    printf "beta:%s\n" "$(tracker_pin_field 02-beta Status)"
+    printf "made:%s\n" "$(tracker_pin_field 99-made Status)"'
+  assert_success
+  assert_output_contains refused-whole
+  assert_output_contains "does not hold together"
+  assert_output_contains "handed back 02-beta, a ticket this run had pinned"
+  assert_output_contains "alpha:claimed"
+  assert_output_contains "beta:ready-for-agent"
+  assert_output_contains "made:ready-for-human"
+}
