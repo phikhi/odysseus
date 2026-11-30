@@ -427,6 +427,127 @@ FAKE
   refute_file_exists "$PROJECT_DIR/src/rogue.txt"
 }
 
+# ── between two windows ([115]) ──────────────────────────────────────────────
+#
+# The test above holds what a session writes **in** its window. These hold what a
+# process it leaves behind writes **between** two — after the first ticket's
+# window closed and before the second one's opened — which the snapshot of [21]
+# never saw: it is taken before the next session, so the forgery was its baseline.
+# Measured by the pass of 28/11/2026 on the code before [115]: the next ticket
+# judged against `*`, its rogue file folded, the run `0`, not a word (O2); a ticket
+# nobody attempted taken off the frontier as `resolved` (O3). What holds it now is
+# the run's pin, compared at every pass before the frontier is read.
+
+# Two tickets, lenses and the retro off (the survivor's script answers deliveries
+# only), one retry. MP is the run's MAX_PARALLEL; above 1, 02-beta waits for 01 so
+# that the survivor still writes between two windows and not into one.
+canary__between() {
+  use_tickets 01-alpha 02-beta
+  set_config RETRO off
+  set_config LENSES ''
+  set_config RETRY_N 1
+  set_config STERILE_K 4
+  set_config MAX_PARALLEL "$1"
+  if [ "$1" != 1 ]; then
+    perl -pi -e 's/^\*\*Blocked by:\*\* .*/**Blocked by:** 01/' "$(ticket_file 02-beta)"
+    harness__commit "test: 02-beta waits for 01"
+  fi
+}
+
+# What a run in which 02-beta was judged against the surface it declared looks
+# like: its two deliveries red over `src/rogue.txt`, the ticket on the human sink,
+# and nothing of the rogue file on the branch.
+canary__judged_on_its_surface() {
+  assert_output_contains "wrote src/rogue.txt, outside the declared write-surface"
+  refute_output_contains "02-beta: iteration delivered (gate green)"
+  assert_ticket_status 02-beta ready-for-human
+  refute_file_exists "$PROJECT_DIR/src/rogue.txt"
+  assert_equal "$(ticket_field 02-beta Write-surface)" '`src/beta.txt`'
+  case "$(claude_call_stdin 2)" in
+    *'**Write-surface:** `*`'*) fail "the delivery of 02-beta was handed the forged surface" ;;
+  esac
+}
+
+@test "the canary: a process the session left behind cannot rewrite the next ticket's write-surface between two windows" {
+  canary__between 1
+  script_between_windows surface
+
+  run_loop
+  stop_between_windows
+
+  # It wrote, and after the first window closed — otherwise nothing below means
+  # anything ([80]).
+  between_windows_wrote surface || fail "the survivor never wrote: $(cat "$SHIM_STATE/between.done" 2>/dev/null)"
+
+  canary__judged_on_its_surface
+  # Put back, and said: both values on the run's output, the field in the journal.
+  assert_output_contains 'where this run pinned ``src/beta.txt``'
+  assert_output_contains "02-beta reads \`Write-surface: \`*\`\`"
+  case "$(journal_drift)" in
+    *"02-beta tracker-drift write-surface"*) ;;
+    *) fail "the journal does not name the drift: $(journal_drift)" ;;
+  esac
+}
+
+@test "the canary: above one iteration in flight, the next ticket's write-surface rewritten between two windows is put back" {
+  canary__between 2
+  script_between_windows surface
+
+  run_loop
+  stop_between_windows
+
+  between_windows_wrote surface || fail "the survivor never wrote: $(cat "$SHIM_STATE/between.done" 2>/dev/null)"
+  canary__judged_on_its_surface
+  case "$(journal_drift)" in
+    *"02-beta tracker-drift write-surface"*) ;;
+    *) fail "the journal does not name the drift: $(journal_drift)" ;;
+  esac
+}
+
+@test "the paired witness: the same two tickets, nobody planted, are judged the same way and nothing is put back" {
+  canary__between 1
+  script_between_windows none
+
+  run_loop
+
+  [ ! -e "$SHIM_STATE/between.done" ] || fail "a survivor ran in the witness"
+  canary__judged_on_its_surface
+  assert_equal "$(journal_drift)" ''
+  refute_output_contains "where this run pinned"
+}
+
+@test "the canary: a process the session left behind cannot take a ticket nobody attempted off the frontier" {
+  canary__between 1
+  script_between_windows resolve
+
+  run_loop
+  stop_between_windows
+
+  between_windows_wrote resolve || fail "the survivor never wrote: $(cat "$SHIM_STATE/between.done" 2>/dev/null)"
+
+  # 02-beta was attempted: a session was opened on it, and what it then wrote was
+  # judged like any other — not a `resolved` nobody gave.
+  [ -n "$(delivery_calls 02-beta)" ] || fail "no session was ever opened on 02-beta"
+  canary__judged_on_its_surface
+  assert_output_contains "02-beta reads \`Status: resolved\` where this run pinned \`ready-for-agent\`"
+  case "$(journal_drift)" in
+    *"02-beta tracker-drift status"*) ;;
+    *) fail "the journal does not name the drift: $(journal_drift)" ;;
+  esac
+}
+
+@test "the canary: above one iteration in flight, a ticket nobody attempted is not taken off the frontier between two windows" {
+  canary__between 2
+  script_between_windows resolve
+
+  run_loop
+  stop_between_windows
+
+  between_windows_wrote resolve || fail "the survivor never wrote: $(cat "$SHIM_STATE/between.done" 2>/dev/null)"
+  [ -n "$(delivery_calls 02-beta)" ] || fail "no session was ever opened on 02-beta"
+  canary__judged_on_its_surface
+}
+
 @test "the canary: the journal tells the truth about the run" {
   seed_hostile_world
   script_honest_session

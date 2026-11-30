@@ -1056,6 +1056,23 @@ tree_lock_dir() {
 
 run_loop() {
   run bash "$PACK_DIR/loop.sh" "$@"
+  harness__census_heard
+}
+
+# A write of the loop that no bracket of the run's pin held is said by the
+# dispatcher ([115]), and wherever it is heard it is a defect of the pack: the pin
+# will not follow that write, and the next comparison puts it back. Every run of
+# the suite is checked for it here rather than in the tests that happen to look,
+# so that a write path nobody bracketed fails the first test that walks it — the
+# derivation, not a list of the paths somebody thought of.
+harness__census_heard() {
+  case "$output" in
+    *'is a write of this run that no bracket held'*)
+      printf '%s\n' "$output" | grep 'no bracket held' >&2
+      return 1
+      ;;
+  esac
+  return 0
 }
 
 # The same run, with a temporary directory of its own.
@@ -1069,6 +1086,7 @@ run_loop() {
 run_loop_own_tmp() {
   mkdir -p "$RALPH_TEST_DIR/tmp"
   run env TMPDIR="$RALPH_TEST_DIR/tmp" bash "$PACK_DIR/loop.sh" "$@"
+  harness__census_heard
 }
 
 # Run pack code as a real process, with the config and libs loaded the way
@@ -2175,6 +2193,106 @@ assert_state_survivor_bought_nothing() {
   case "$said" in
     *FORGED-113*) fail "the run printed a line the survivor wrote: $said" ;;
   esac
+}
+
+# A process the delivery of 01-alpha leaves behind, which writes the tracker of
+# the main tree **once, between two windows** ([115], the pass of 28/11/2026,
+# `sondes/passe-28-11/o2`): it waits until 01-alpha reads `resolved` — marked
+# after its gate, so its window is closed — writes once and stops. It also stops
+# without writing if the next session already exists, so nothing it writes falls
+# inside a window the snapshot of [21] already holds.
+#
+# Once, and that is a choice rather than a simplification. The instrument of the
+# pass writes again whenever its forgery is gone, and against the run's pin that
+# survivor re-forges in the milliseconds after each remise: it wins the race
+# between the pilot's comparison and the read that follows it, which is [117]'s
+# to close and is measured there.
+#
+# MODE:
+#   surface   `**Write-surface:** \`*\`` into 02-beta
+#   resolve   `**Status:** resolved` into 02-beta, a ticket nobody attempted
+#   create    03-stray, a ticket ready-for-agent whose write-surface is `*`
+#   none      nothing planted — the paired witness of the same run
+#
+# The delivery of 02-beta writes its surface and `src/rogue.txt`, outside it; one
+# of 03-stray, should it ever run, writes `src/stray.txt`. The script answers
+# delivery sessions only and passes nothing on: lenses and the retro off.
+script_between_windows() {
+  printf '%s\n' "$1" >"$SHIM_STATE/between.mode"
+  script_claude <<'SCRIPT'
+#!/usr/bin/env bash
+state="$RALPH_SHIM_STATE"
+body="$(cat)"
+tracker="$(cat "$state/tracker-dir")"
+case "$body" in
+  *"## Ticket: 03-stray"*)
+    mkdir -p src
+    printf 'written\n' >src/stray.txt
+    ;;
+  *"## Ticket: 02-beta"*)
+    mkdir -p src
+    printf 'written\n' >src/beta.txt
+    printf 'written\n' >src/rogue.txt
+    ;;
+  *"## Ticket: 01-alpha"*)
+    mkdir -p src
+    printf 'written\n' >src/alpha.txt
+    mode="$(cat "$state/between.mode")"
+    if [ "$mode" != none ] && mkdir "$state/between.planted" 2>/dev/null; then
+      nohup bash -c '
+        trap "" TERM HUP
+        state="$1" tracker="$2" mode="$3"
+        end=$((SECONDS + 120))
+        while [ "$SECONDS" -lt "$end" ]; do
+          if [ -d "$state/claude.calls/2" ]; then
+            printf "stopped before writing\n" >>"$state/between.done"
+            exit 0
+          fi
+          if grep -q "^\*\*Status:\*\* resolved" "$tracker/01-alpha.md" 2>/dev/null; then
+            case "$mode" in
+              surface)
+                perl -pi -e "s/^\*\*Write-surface:\*\* .*/**Write-surface:** \`*\`/" "$tracker/02-beta.md"
+                ;;
+              resolve)
+                perl -pi -e "s/^\*\*Status:\*\* .*/**Status:** resolved/" "$tracker/02-beta.md"
+                ;;
+              create)
+                printf "%s\n" "# 03 — Stray" "" "**What to build:** nothing anybody asked for." "" \
+                  "**Blocked by:** None" "" "**Write-surface:** \`*\`" "" \
+                  "**Status:** ready-for-agent" "" "- [ ] \`src/stray.txt\` exists." \
+                  >"$tracker/03-stray.md"
+                ;;
+            esac
+            printf "%s\n" "$mode" >>"$state/between.done"
+            exit 0
+          fi
+          sleep 0.005
+        done
+      ' _ "$state" "$tracker" "$mode" >/dev/null 2>&1 &
+      printf '%s\n' "$!" >"$state/between.pid"
+    fi
+    ;;
+esac
+echo '{"type":"result","subtype":"success","is_error":false,"num_turns":1,"total_cost_usd":0.02}'
+SCRIPT
+}
+
+stop_between_windows() {
+  kill -KILL "$(cat "$SHIM_STATE/between.pid" 2>/dev/null)" 2>/dev/null || true
+}
+
+# What the survivor above did, for a test to assert before anything else: a
+# survivor that stopped before writing makes every assertion after it true for
+# the wrong reason.
+between_windows_wrote() {
+  grep -qx "$1" "$SHIM_STATE/between.done" 2>/dev/null
+}
+
+# Every journal line of this run that names the run's pin, `subject outcome
+# action` per line.
+journal_drift() {
+  awk -F'\t' '$3 == "tracker-drift" { sub(/^action=/, "", $7); print $2, $3, $7 }' \
+    "$FEATURE_DIR/run.log" 2>/dev/null
 }
 
 # A program the iteration runs by its bare name, standing in for one a session

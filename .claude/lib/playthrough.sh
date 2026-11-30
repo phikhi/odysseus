@@ -1130,6 +1130,10 @@ playthrough_close() {
           # substitution above: an append made in there is lost on the way back,
           # and the bound would then bound nothing ([65]).
           playthrough__note_opened "$id"
+          # And for the run's pin, for the same reason ([115]): the ticket is on the
+          # frontier from here, and a ticket the pin does not carry is one the next
+          # comparison sends to a human.
+          tracker_pin_follow "$id"
           outcome="an internal wiring hole: $id is on the frontier ($((injected + 1)) of $max)"
           rc=1
         elif [ "$openrc" != 0 ]; then

@@ -636,8 +636,14 @@ BODY
   # the write and nobody is holding this at all. `|| prc=$?` rather than
   # `|| id=''`: the assignment already leaves `id` empty on a refusal, and the
   # status is the only thing that crosses the substitution.
+  #
+  # In a bracket of the run's pin ([115]) holding nothing — no pinned ticket is
+  # written here — and followed on the one it opened, so that the pilot reads it
+  # as this run's own rather than as a ticket nobody wrote.
   prc=0
+  tracker_pin_hold
   id="$(printf '%s\n' "$body" | capability_propose "$slug" "$(capability__lack "$bar" "$kind" "$name") — a capability this run needed and this loop must not build")" || prc=$?
+  tracker_pin_follow ${id:+"$id"}
   if [ -n "$id" ]; then
     capability__log "$ticket: the retro named a capability this loop must not build — opened $id"
     receipt_note "the retro named $(capability__lack "$bar" "$kind" "$name"), and this loop does not build capabilities: $id is on the human sink, with \"$decision\" as the cheapest answer"

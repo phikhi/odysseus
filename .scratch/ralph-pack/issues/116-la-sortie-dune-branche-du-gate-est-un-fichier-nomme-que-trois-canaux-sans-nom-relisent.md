@@ -47,3 +47,12 @@
   - **Hors de ce ticket** : `HEAD` (aveu au tableau, porté par [115]).
 
 - **Découpe de [115], le 28/11/2026** (décision de Philippe) : ce qui **lit** l'épingle est parti dans **[117]** (`Blocked by: 115`), dont les quatre prompts lus une fois et comparés. File : `115 → 117 → 116`, toujours sans `Blocked by:` ici. Les deux arêtes douces sont donc : [115] pose la forme de l'épingle et sa remise ; [117] pose le « digest du lu », y compris dans `retro__prompt` (le « lecteur de plus » ci-dessus est désormais celui de [117]). Relire les derniers commentaires des deux au tri de ce ticket.
+
+- **Écrit par [115] à sa livraison (30/11/2026) : la forme qu'il a posée.** Un objet du run qu'une session peut réécrire est tenu ainsi :
+  - **une valeur du pilote**, prise une fois (`tracker_pin_take`), jamais un fichier ;
+  - **héritée au fork** par les itérations ;
+  - **chaque écriture légitime encadrée** : tenue avant, suivie après, dans le shell qui persiste, parce qu'une valeur rafraîchie dans un `$( )` meurt avec lui ;
+  - **rendue au pilote** par une clé de la réponse de [98], écrite à chaque réponse (`none` sinon), échappée par `retro_escape`, atterrie par une fonction pure ;
+  - **le dispatcher**, seul point par où tout passe, **dit** ce qu'aucun crochet ne tient, et le harnais en fait un rouge de toute la suite (`harness__census_heard`).
+
+  Si la sortie d'une branche devient une valeur que le pilote ou l'itération tient, c'est ce gabarit. Le « digest du lu » des prompts reste à poser par [117].

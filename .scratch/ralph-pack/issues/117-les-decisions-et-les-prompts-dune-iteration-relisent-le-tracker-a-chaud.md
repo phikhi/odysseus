@@ -46,4 +46,25 @@ Ouvert à la découpe de [115], le 28/11/2026, décision de Philippe (voir le pr
   - **un ticket en vol** n'est comparé que par sa propre itération, et un id que l'épingle ne porte pas va en quarantaine après les réponses en vol : un lecteur d'ici qui rencontre l'un ou l'autre ne décide pas autrement ;
   - **la ligne l. 13 du tableau** porte, de [115], « Q1 ouvert jusqu'à [117] » : la refermer ici.
 
+  **Précisé à la livraison de [115], le 30/11/2026** (son dernier commentaire en entier).
+  - **Les noms.** L'épingle est lue par :
+    - `tracker_pin_field ID CHAMP` (`Status`, `Escalation`, `Failures`, `Blocked by`, `Write-surface` ; non-zéro quand rien ne l'a épinglé, à ne jamais lire comme un champ vide) ;
+    - `tracker_pin_line ID` (la ligne d'état `status<TAB>escalation<TAB>failures<TAB>blocked<TAB>surface<TAB>digest<TAB>id`) ;
+    - `tracker_pin_ids` et `tracker_pin_posed`.
+
+    La remise est `tracker_pin_hold ID…` : elle compare, remet depuis l'instantané épinglé par `tracker_snapshot_restore` et nomme dans `TRACKER_PIN_SAID`, sous la forme `id<TAB>tracker-drift <champ><TAB>phrase`. Dans une itération, ces lignes partent par `loop__drift_take "$TRACKER_PIN_SAID"` à la fin. Dans le pilote, elles partent par `loop__pin_said`. Les deux valeurs sont dans la phrase (sortie du run), le champ seul est au journal (`action=`).
+  - **Un crochet par écriture.** Toute écriture de la boucle est entre `tracker_pin_hold` et `tracker_pin_follow`, dans le shell qui persiste, jamais dans un `$( )`. Sinon le dispatcher la dit (`no bracket held`), et `run_loop` rougit dans toute la suite. Un lecteur d'ici qui remet ne crée pas de crochet de plus : il appelle `tracker_pin_hold`.
+  - **La frontière lit déjà l'épingle pour l'appartenance** : `loop__next_ticket` saute un candidat que l'épingle ne porte pas. Il reste ici le statut et `Blocked by:`, et la course d'une écriture tombée entre la comparaison de la passe et `select_frontier`.
+  - **La course mesurée sur [115], qui est à ce ticket.** `sondes/passe-28-11/o2` **tel quel** est un survivant réactif : il réécrit toutes les 5 ms dès que sa forge disparaît. Rejoué sur la branche de [115], il gagne malgré les remises, nommées (quatre `tracker-drift` au journal) :
+    - O3 : 02-beta sort de la frontière ;
+    - O2 : la relecture qui suit le claim **épingle `*`**, donc un scope-guard qui lirait l'épingle lirait encore la forge.
+
+    Deux sorties à trancher ici, avec la raison :
+    - la relecture (`tracker_pin_follow`) n'adopte pas un champ qu'aucune écriture de la boucle ne touche (`Write-surface`) ;
+    - ou une décision lit la valeur épinglée à la prise ou à la création.
+
+    Ce gabarit est l'instrument de tes tests de run réel.
+  - **Le digest de l'épingle est `cksum`** (affine, forgeable) : une décision lit les **champs** épinglés, jamais l'égalité de digest seule. Pour les prompts, le « digest du lu » compare un `cksum` : écrire au tableau ce que ça laisse.
+  - **Les lignes du tableau** citées ici (l. 13, 16, 44/45, 60) n'ont pas bougé. La ligne neuve de [115] est la l. 97 (« Ce que la boucle écrit dans le tracker, et ce qu'un autre process y écrit pendant ce temps »).
+
 - **Pour [116]** (ordre `115 → 117 → 116`) : la forme du « digest du lu » posée ici pour les quatre prompts est celle dont [116] aura besoin pour la sortie d'une branche relue par le brief, le rétro et le reçu. L'écrire dans [116] à la livraison.

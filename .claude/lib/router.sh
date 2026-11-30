@@ -304,8 +304,8 @@ router_pin() {
   # The baseline the drain's report of `issues/` is measured against, and it is
   # pinned on the same terms as the three fields: a line of it taken on a refusal
   # is a ticket that reads as emptied, and `router_protect_tracker` says so and
-  # journals it. `router__tracker_state` refuses rather than filling in.
-  ROUTER__PINNED_TRACKER="$(router__tracker_state)" || return 0
+  # journals it. `tracker_state` refuses rather than filling in.
+  ROUTER__PINNED_TRACKER="$(tracker_state)" || return 0
   ROUTER__PINNED_REFS="$(forensic_failed_refs)" || ROUTER__PINNED_REFS=''
   ROUTER__PINNED_SPEC="$(router__spec_digest)" || ROUTER__PINNED_SPEC=''
   ROUTER__PINNED_ID="$id"
@@ -596,84 +596,11 @@ router_tree_note() {
 # the reason the quarantine does not delete a ticket ([21], [27]). Naming is what
 # is left, and naming is what was missing.
 
-# The whole of one ticket, as a digest, so that everything nobody named by field
-# is still noticed.
-#
-# `cksum` for the reason every other digest in this pack uses it ([15], [30]): it
-# is arithmetic on bytes, it is on the PATH the preflight witnesses, and nothing
-# here needs it to be hard to forge — a session that wants to hide an edit can
-# revert the edit. Taken through `tracker_read_ticket` and never off the file,
-# because the storage belongs to the tracker module.
-#
-# Non-zero when the ticket could not be read, and never a digest of the empty
-# string ([82]). The read has three answers and a pipeline has one status — its
-# last command's, here `awk`'s `0` — so a tracker that would not answer used to
-# hand this function nothing and get back the perfectly good digest of nothing,
-# which is a body that changed under whoever was last in the tree. A ticket that
-# is genuinely not there is the other answer and keeps its digest of nothing:
-# `router_protect_tracker` already has a sentence for a ticket that is gone.
-router__ticket_digest() {
-  local id="${1:?router: a ticket id}" body rc=0
-  body="$(tracker_read_ticket "$id" 2>/dev/null)" || rc=$?
-  case "$rc" in
-    0 | 1) ;;
-    *) return 1 ;;
-  esac
-  printf '%s\n' "$body" | cksum | awk '{ print $1 "." $2 }'
-}
-
-# One field value on one line, whatever a session put in it.
-#
-# The positional read below is only sound if a value cannot carry the separator,
-# and two of the four fields are values a session writes freely. Flattened here
-# rather than trusted: a tab in `Blocked by:` would otherwise shift every column
-# after it and the id would come out of the wrong place. Nothing is lost by it —
-# the digest is taken on the file as it is, so an edit that is *only* whitespace
-# still moves the digest and is still named.
-router__flat() {
-  printf '%s' "${1:-}" | tr '\t\n' '  '
-}
-
-# Every ticket's four deciding fields and a digest of the rest, one line each.
-#
-# `status<TAB>escalation<TAB>failures<TAB>blocked<TAB>digest<TAB>id`, with the id
-# last and never first, for the reason `router_sink` puts the id after the field
-# it sorts on ([37]): an id is a file name a session chooses, so everything past
-# the fifth tab is the id — tabs included — and only the fields this pack reads by
-# position come before it, each one flattened.
-#
-# One pass per ticket over the whole tracker, at one call per drained ticket. It
-# is six reads of a file a human is waiting on rather than two, which is the price
-# of naming what moved instead of only what could be put back.
-router__tracker_state() {
-  local id status escalation failures blocked digest tab ids
-  tab="$(printf '\t')"
-  # The list itself first, and refused rather than read out of the heredoc it
-  # used to be taken in ([59], and [18] made `tracker_ids` say it). A tracker that
-  # would not list its tickets gave an empty baseline, which pins as "this drain
-  # saw no tickets" — and every ticket in `issues/` afterwards reads as one that
-  # appeared during the session.
-  ids="$(tracker_ids)" || return 1
-  # Non-zero when any one of the five could not be read, and the caller pins
-  # nothing ([82]). A baseline is whole or it is not a baseline: the six sentences
-  # hanging off this list all read "it says X now and said Y when this drain took
-  # it", so one field filled in with the empty string on a refusal is one ticket
-  # the drain will report as emptied by the session — and will journal as
-  # `tracker-drift`, in the run's own record.
-  proc_lines "$ids"
-  for id in ${PROC_LINES[@]+"${PROC_LINES[@]}"}; do
-    [ -n "$id" ] || continue
-    status="$(router__now "$id" Status)" || return 1
-    escalation="$(router__now "$id" Escalation)" || return 1
-    failures="$(router__now "$id" Failures)" || return 1
-    blocked="$(router__now "$id" 'Blocked by')" || return 1
-    digest="$(router__ticket_digest "$id")" || return 1
-    printf '%s%s%s%s%s%s%s%s%s%s%s\n' \
-      "$(router__flat "$status")" "$tab" "$(router__flat "$escalation")" "$tab" \
-      "$(router__flat "$failures")" "$tab" "$(router__flat "$blocked")" "$tab" \
-      "$digest" "$tab" "$id"
-  done
-}
+# The digest, the flattening and the state line this drain pins all live in
+# `lib/tracker.sh` since [115] (`tracker_digest`, `tracker_flat`, `tracker_state`):
+# the AFK run pins the same line, and a `__` name with a second caller is a public
+# one. What this file reads of the line is by position — `status`, `escalation`,
+# `failures`, `blocked`, `surface`, `digest`, then the id, past the sixth tab.
 
 # Put one ticket back to the state this drain took it in, and only the two states
 # it can write without inventing a field.
@@ -737,9 +664,9 @@ router__say_unrestored() {
   # honest answer this function's own vocabulary has room for.
   now_fail="$(router__now "$other" Failures)" || return 1
   now_block="$(router__now "$other" 'Blocked by')" || return 1
-  now_digest="$(router__ticket_digest "$other")" || return 1
-  now_fail="$(router__flat "$now_fail")"
-  now_block="$(router__flat "$now_block")"
+  now_digest="$(tracker_digest "$other")" || return 1
+  now_fail="$(tracker_flat "$now_fail")"
+  now_block="$(tracker_flat "$now_block")"
 
   if [ "$now_fail" != "$was_fail" ]; then
     printf 'ralph: %s reads `Failures: %s` after that session, where this drain took it as `%s`, and nothing here put it back: a retry budget has no verb that writes it — the loop adds one at a time and a delivery clears it — so a restore would be a second author for a number only a gate ever moved. What it decides is how many fresh sessions that ticket gets before the loop gives up on it, and which desk the next drain routes it to. No gate wrote that number.\n' \
@@ -816,7 +743,7 @@ router_protect_tracker() {
   proc_lines "$ROUTER__PINNED_TRACKER"
   for line in ${PROC_LINES[@]+"${PROC_LINES[@]}"}; do
     [ -n "$line" ] || continue
-    other="$(printf '%s' "$line" | cut -f6-)"
+    other="$(printf '%s' "$line" | cut -f7-)"
     [ -n "$other" ] || continue
     was_status="${line%%$tab*}"
     rest="${line#*$tab}"
@@ -825,6 +752,10 @@ router_protect_tracker() {
     was_fail="${rest%%$tab*}"
     rest="${rest#*$tab}"
     was_block="${rest%%$tab*}"
+    rest="${rest#*$tab}"
+    # The write-surface is the sixth column since [115] and this drain does not
+    # name it on its own: the digest moves when it does, and the sentence for a
+    # body that reads differently is the one a human gets.
     rest="${rest#*$tab}"
     was_digest="${rest%%$tab*}"
 
@@ -849,8 +780,8 @@ router_protect_tracker() {
       said=0
       continue
     fi
-    now_status="$(router__flat "$now_status")"
-    now_esc="$(router__flat "$now_esc")"
+    now_status="$(tracker_flat "$now_status")"
+    now_esc="$(tracker_flat "$now_esc")"
     if [ "$now_status" = "$was_status" ] && [ "$now_esc" = "$was_esc" ]; then
       # The two states this drain can write are as it left them, so nothing is
       # put back — and the three things no verb writes back are looked at here,
@@ -901,7 +832,7 @@ router_protect_tracker() {
   proc_lines "$now_ids"
   for other in ${PROC_LINES[@]+"${PROC_LINES[@]}"}; do
     [ -n "$other" ] || continue
-    if printf '%s\n' "$ROUTER__PINNED_TRACKER" | cut -f6- | grep -qxF -- "$other"; then
+    if printf '%s\n' "$ROUTER__PINNED_TRACKER" | cut -f7- | grep -qxF -- "$other"; then
       continue
     fi
     printf 'ralph: %s is in the tracker and did not exist when this drain took %s. It is left where it is — a ticket that appeared is not deleted here, for the reason the quarantine does not delete one ([21], [27]) — and nothing has validated a word of it.\n' \
@@ -975,7 +906,7 @@ router_protect_tracker() {
 # session on `20-first` that writes `failed/21-second` moves the desk of a ticket
 # nobody asked this human about and that no drain has pinned yet — [58]'s finding
 # on the tracker, the same shape one directory over, and the reason
-# `router__tracker_state` watches every ticket rather than one.
+# `tracker_state` watches every ticket rather than one.
 
 # The list this file reads twice is `forensic_failed_refs`, and it moved out of
 # here in [70]. It had a second caller then — the witness a **run** takes of the
@@ -1138,7 +1069,7 @@ router_branch_note() {
 # name, a mode nobody can open — is a refusal, not a deletion.
 #
 # `cksum` for the reason every other digest in this pack uses it ([15], [30],
-# `router__ticket_digest` one screen up): it is arithmetic on bytes and it is on
+# `tracker_digest` in `lib/tracker.sh`): it is arithmetic on bytes and it is on
 # the PATH the preflight witnesses. Nothing here needs it to be hard to forge — a
 # session that wants to hide an edit can revert the edit — and the file is read
 # through a redirection rather than by name so that `cksum`'s own output carries
