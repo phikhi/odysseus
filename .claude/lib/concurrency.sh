@@ -234,6 +234,10 @@ concurrency_clashes() {
   # Read rather than let travel, for the second reason too: `loop.sh` sources this
   # under `set -e`, so a bare assignment from a function that returns `2` takes
   # the run down instead of holding a ticket back.
+  #
+  # Both surfaces are the run's pin, through `gate_write_surface` ([117]): a
+  # process that narrowed a ticket's surface away from a sibling in flight had the
+  # two ground side by side over one file, decided on a line nobody compared.
   mine="$(gate_write_surface "$ticket")" || return 0
   [ -n "$mine" ] || return 0
 

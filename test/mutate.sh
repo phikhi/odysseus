@@ -6320,7 +6320,7 @@ mutation "82 the body flattens the code its backend answered" "$FORGE" \
   test/tracker-remote.bats "two codes"
 
 mutation "82 a write-surface nobody could read is an empty surface again" "$GATE" \
-  's#    0 \| 1\) ;;\n    \*\) return 2 ;;\n  esac\n  gate_authored_list#    0 | 1 | 2) ;;\n  esac\n  gate_authored_list#' \
+  's#      0 \| 1\) ;;\n      \*\) return 2 ;;\n    esac\n  fi\n  gate_authored_list#      0 | 1 | 2) ;;\n    esac\n  fi\n  gate_authored_list#' \
   test/tracker-remote.bats "verdict and not an empty perimeter"
 
 mutation "82 the scope-guard judges the tree against a surface nobody read" "$GATE" \
@@ -6332,7 +6332,7 @@ mutation "82 one ticket's unreadable surface reads as not this one" "$GATE" \
   test/tracker-remote.bats "read the ids and not one ticket"
 
 mutation "82 a tag nobody could read is a ticket without the tag" "$LENSES_LIB" \
-  's#    0 \| 1\) ;;\n    \*\) return 2 ;;\n  esac\n  for tag in#    0 | 1 | 2) ;;\n  esac\n  for tag in#' \
+  's#  tracker_pin_read "\$ticket" \|\| return 2\n#  tracker_pin_read "\$ticket" || return 1\n#; s#    0 \| 1\) ;;\n    \*\) return 2 ;;\n  esac\n  for tag in#    0 | 1 | 2) ;;\n  esac\n  for tag in#' \
   test/tracker-remote.bats "not a lens that has nothing to look at"
 
 mutation "82 the lens stops running on a tag question nobody answered" "$LENSES_LIB" \
@@ -8312,11 +8312,11 @@ mutation "112 a publication something wrote into is not said" "$RETRO" \
 # rule reached through the dispatcher's built name, and a block of the value gate
 # in the quoted form [61] had given it.
 mutation "114 the retro's prompt is a heredoc again" "$RETRO" \
-  's/  local ticket="\$1" outcome="\$2" receipt="\$3"\n  printf \x27%s\\n\x27 \\\n    \x27You are the retro subagent of an automated delivery loop\. One iteration on the\x27 \\\n/  local ticket="\$1" outcome="\$2" receipt="\$3"\n  cat <<PROMPT\nYou are the retro subagent of an automated delivery loop. One iteration on the\n\$(tracker_read_ticket "\$ticket" 2>\/dev\/null)\nPROMPT\n  printf \x27%s\\n\x27 \\\n/' \
+  's/  local ticket="\$1" outcome="\$2" receipt="\$3" text="\$4"\n  printf \x27%s\\n\x27 \\\n    \x27You are the retro subagent of an automated delivery loop\. One iteration on the\x27 \\\n/  local ticket="\$1" outcome="\$2" receipt="\$3" text="\$4"\n  cat <<PROMPT\nYou are the retro subagent of an automated delivery loop. One iteration on the\n\$(tracker_read_ticket "\$ticket" 2>\/dev\/null)\nPROMPT\n  printf \x27%s\\n\x27 \\\n/' \
   test/gate.bats "renders the prompt of a session makes a heredoc"
 
 mutation "114 the retro's prompt is a heredoc again, in the run" "$RETRO" \
-  's/  local ticket="\$1" outcome="\$2" receipt="\$3"\n  printf \x27%s\\n\x27 \\\n    \x27You are the retro subagent of an automated delivery loop\. One iteration on the\x27 \\\n/  local ticket="\$1" outcome="\$2" receipt="\$3"\n  cat <<PROMPT\nYou are the retro subagent of an automated delivery loop. One iteration on the\n\$(tracker_read_ticket "\$ticket" 2>\/dev\/null)\nPROMPT\n  printf \x27%s\\n\x27 \\\n/' \
+  's/  local ticket="\$1" outcome="\$2" receipt="\$3" text="\$4"\n  printf \x27%s\\n\x27 \\\n    \x27You are the retro subagent of an automated delivery loop\. One iteration on the\x27 \\\n/  local ticket="\$1" outcome="\$2" receipt="\$3" text="\$4"\n  cat <<PROMPT\nYou are the retro subagent of an automated delivery loop. One iteration on the\n\$(tracker_read_ticket "\$ticket" 2>\/dev\/null)\nPROMPT\n  printf \x27%s\\n\x27 \\\n/' \
   test/loop-happy-path.bats "no prompt a run hands a session is rendered through a heredoc"
 
 mutation "114 the write-surface rule is a heredoc again" "$GATE" \
@@ -8336,7 +8336,7 @@ mutation "114 the value gate's prompt is a quoted heredoc again" "$PLAYTHROUGH" 
   test/gate.bats "renders the prompt of a session makes a heredoc"
 
 mutation "114 the re-slice's prompt is a heredoc again" "$FAILURES" \
-  's/  local ticket="\$1" plan="\$2"\n  printf \x27%s\\n\x27 \\\n    \x27You are re-slicing one ticket of an autonomous delivery loop\. A session just ran\x27 \\\n/  local ticket="\$1" plan="\$2"\n  cat <<PROMPT\nYou are re-slicing one ticket of an autonomous delivery loop. A session just ran\n\$(tracker_read_ticket "\$ticket")\nPROMPT\n  printf \x27%s\\n\x27 \\\n/' \
+  's/  local ticket="\$1" plan="\$2" text="\$3"\n  printf \x27%s\\n\x27 \\\n    \x27You are re-slicing one ticket of an autonomous delivery loop\. A session just ran\x27 \\\n/  local ticket="\$1" plan="\$2" text="\$3"\n  cat <<PROMPT\nYou are re-slicing one ticket of an autonomous delivery loop. A session just ran\n\$(tracker_read_ticket "\$ticket")\nPROMPT\n  printf \x27%s\\n\x27 \\\n/' \
   test/failures.bats "the re-slice's prompt is rendered through no heredoc"
 
 # The census, taken apart from its side: a name built at run time no longer
@@ -8475,10 +8475,14 @@ mutation "115 a run grinds a tracker it could not pin" "$LOOP" \
   's/      if ! tracker_pin_take; then\n/      if ! tracker_pin_take \&\& false; then\n/' \
   test/loop-happy-path.bats "refuses a read when it is pinned does not grind"
 
-# The comparison of the pass, before the frontier: O3 of the pass of 28/11.
+# The comparison of the pass, before the frontier: O3 of the pass of 28/11. Since
+# [117] O3 is held twice more — the frontier is the pin's, and the claim's own
+# hold puts the ticket back — and the canary of O3 stays green without this line
+# (measured VACUOUS). What it alone still holds is the ids the pin does not carry,
+# which only a comparison of the whole tracker finds.
 mutation "115 the pilot does not compare at every pass" "$LOOP" \
   's/      tracker_pin_hold_all "\$\(loop__inflight_ids\)" \|\| true\n/      :\n/' \
-  test/canary.bats "cannot take a ticket nobody attempted off the frontier"
+  test/loop-happy-path.bats "appeared between two windows goes to a human"
 
 # The remise itself: compared and named, nothing put back — O2 of the same pass.
 mutation "115 a divergence is named and not put back" "$TRACKER_IFACE" \
@@ -8521,9 +8525,15 @@ mutation "115 an id an iteration in flight may hand back is not waited for" "$LO
   's/      if \[ -n "\$TRACKER_PIN_UNKNOWN" \] && \[ -z "\$LOOP_SLOTS" \]; then\n/      if [ -n "\$TRACKER_PIN_UNKNOWN" ]; then\n/' \
   test/concurrency.bats "may hand back waits for its answer"
 
-mutation "115 the pilot claims a ticket its pin does not carry" "$LOOP" \
-  's/    if tracker_pin_posed && \! tracker_pin_line "\$candidate" >\/dev\/null; then\n      continue\n    fi\n//' \
-  test/concurrency.bats "may hand back waits for its answer"
+# "115 the pilot claims a ticket its pin does not carry" is retired by [117], after
+# measuring it VACUOUS: the skip it removed from `loop__next_ticket` went with it
+# (the frontier of the pin lists no ticket the pin does not carry), and the
+# guarantee is now held twice — by that frontier, and by the disjunction, which
+# reads a ticket the pin does not carry as declaring nothing and so holds it back
+# behind anything in flight (the quarantine takes it as soon as nothing is). A
+# mutation of one file leaves the other, and "may hand back waits for its answer"
+# stays green; each holder has entries of its own (`117 the frontier …`, and `117
+# a write-surface is read off the file …`, which asserts the empty answer).
 
 # A ticket in flight is its own iteration's.
 mutation "115 the pilot compares a ticket in flight" "$LOOP" \
@@ -8577,8 +8587,107 @@ mutation "115 the wiring ticket the value gate opens is not followed" "$PLAYTHRO
   test/playthrough.bats "an internal wiring hole comes back as a ticket the same run then grinds"
 
 mutation "115 an iteration given back is not held" "$LOOP" \
-  's/^loop__give_back\(\) \{\n  local ticket="\$1"\n  tracker_pin_hold "\$ticket"\n/loop__give_back() {\n  local ticket="\$1"\n/m' \
+  's/^loop__give_back\(\) \{\n  local ticket="\$1" status\n  tracker_pin_hold "\$ticket"\n/loop__give_back() {\n  local ticket="\$1" status\n/m' \
   test/concurrency.bats "dies without a verdict"
+
+# ── [117] the decisions read the pin, and every prompt is one compared reading ──
+#
+# Each reader of the run's pin, turned back to the file it used to read; each
+# comparison of what a prompt is made of, taken out; and the two halves of the
+# race [115] left — the reading back that adopted a surface, the refused claim
+# that was read back.
+
+mutation "117 the scope-guard judges a surface read off the file" "$GATE" \
+  's/  if tracker_pin_posed; then\n    declared="\$\(tracker_pin_field "\$1" "\$GATE_SURFACE_FIELD"\)" \|\| declared=\x27\x27\n  else\n/  if false; then\n    :\n  else\n/' \
+  test/canary.bats "cannot rewrite its own ticket's write-surface after the restore"
+
+mutation "117 a write-surface is read off the file within a pinned run" "$GATE" \
+  's/  if tracker_pin_posed; then\n    declared="\$\(tracker_pin_field "\$1" "\$GATE_SURFACE_FIELD"\)" \|\| declared=\x27\x27\n  else\n/  if false; then\n    :\n  else\n/' \
+  test/tracker-local.bats "a write-surface is read off the pin and never off the file"
+
+mutation "117 the disjunction reads the surfaces off the file" "$CONCURRENCY" \
+  's/  mine="\$\(gate_write_surface "\$ticket"\)" \|\| return 0\n/  mine="\$(TRACKER__PIN_POSED=0 gate_write_surface "\$ticket")" || return 0\n/; s/    theirs="\$\(gate_write_surface "\$other"\)" \|\| return 0\n/    theirs="\$(TRACKER__PIN_POSED=0 gate_write_surface "\$other")" || return 0\n/' \
+  test/concurrency.bats "the disjunction is decided on the pinned surfaces"
+
+mutation "117 the frontier is the file's within a pinned run" "$SELECT" \
+  's/    tracker_frontier >\/dev\/null \|\| return 1\n    tracker_pin_frontier\n    return\n/    tracker_frontier\n    return\n/' \
+  test/tracker-local.bats "the frontier is the pin's and not the file's"
+
+mutation "117 the frontier a survivor writes again is read off the file" "$SELECT" \
+  's/    tracker_frontier >\/dev\/null \|\| return 1\n    tracker_pin_frontier\n    return\n/    tracker_frontier\n    return\n/' \
+  test/canary.bats "cannot take a ticket nobody attempted off the frontier"
+
+mutation "117 a tracker that refuses its listing is a pin with an empty frontier" "$SELECT" \
+  's/    tracker_frontier >\/dev\/null \|\| return 1\n//' \
+  test/tracker-remote.bats "a listing the forge refused does not start the terminal value gate"
+
+mutation "117 a tracker with no issues directory looks drained" "$SELECT" \
+  's/    tracker_frontier >\/dev\/null \|\| return 1\n//' \
+  test/loop-happy-path.bats "a tracker directory with no issues/ says so instead of looking drained"
+
+mutation "117 a blocker the pin carries as anything unblocks" "$TRACKER_IFACE" \
+  's/    case \$\x27\\n\x27"\$statuses"\$\x27\\n\x27 in\n      \*\$\x27\\n\x27resolved\$\x27\\t\x27"\$hit"\$\x27\\n\x27\*\) ;;\n      \*\) return 1 ;;\n    esac\n//' \
+  test/tracker-local.bats "a blocker resolves to its own id or to the one ticket named after its number"
+
+mutation "117 a refused claim is read back into the pin" "$LOOP" \
+  's/    tracker_pin_follow\n    loop__claim_refused "\$ticket"/    tracker_pin_follow "\$ticket"\n    loop__claim_refused "\$ticket"/' \
+  test/canary.bats "cannot take a ticket nobody attempted off the frontier"
+
+mutation "117 the reading back pins a surface the run never wrote" "$TRACKER_IFACE" \
+  's/        put="\$\(tracker__pin_surface_kept "\$line" "\$put"\)"\n//' \
+  test/canary.bats "a process that writes again after every remise cannot widen the next ticket's write-surface"
+
+mutation "117 the merge takes the surface of the new line" "$TRACKER_IFACE" \
+  's/        put="\$\(tracker__pin_surface_kept "\$line" "\$put"\)"\n//' \
+  test/tracker-local.bats "the pin is merged by a function that reads nothing but its arguments"
+
+mutation "117 the reading back says nothing of a surface that moved" "$TRACKER_IFACE" \
+  's/        tracker__pin_say "\$id" \x27tracker-drift write-surface\x27 /        : /' \
+  test/tracker-local.bats "a surface that moved between a write of the run and its reading back is said"
+
+mutation "117 whether a claim is given back is decided on the file" "$LOOP" \
+  's/  if tracker_pin_posed; then\n    status="\$\(tracker_pin_field "\$ticket" Status \|\| true\)"\n  else\n/  if false; then\n    :\n  else\n/' \
+  test/loop-happy-path.bats "whether a claim is given back is decided on the pin"
+
+mutation "117 the delivery's text is not compared with the pin" "$LOOP" \
+  's/  tracker_pin_read "\$ticket" \|\| prompt_refused=\$\?\n/  TRACKER_PIN_TEXT="\$(tracker_read_ticket "\$ticket")"\n/' \
+  test/canary.bats "a line written into the next ticket once it is claimed reaches no delivery"
+
+mutation "117 a delivery is made of a ticket the tracker would not hand over" "$LOOP" \
+  's/  \[ "\$prompt_refused" \!= 0 \] \|\|\n/  [ "\$prompt_refused" = 1 ] ||\n/' \
+  test/loop-happy-path.bats "the tracker would not hand over spawns no session"
+
+mutation "117 the delivery's prompt reads the tracker again" "$LOOP" \
+  's/    "## Ticket: \$ticket" \\\n    \x27\x27 \\\n    "\$text" \\\n/    "## Ticket: \$ticket" \\\n    \x27\x27 \\\n    "\$(tracker_read_ticket "\$ticket")" \\\n/' \
+  test/loop-happy-path.bats "the delivery's prompt carries the ticket it is handed"
+
+mutation "117 a lens's text is not compared with the pin" "$LENSES_LIB" \
+  's/  tracker_pin_read "\$ticket" \|\| rc=\$\?\n  case "\$rc" in\n    0\) ;;\n/  TRACKER_PIN_TEXT="\$(tracker_read_ticket "\$ticket")"\n  case "\$rc" in\n    0) ;;\n/' \
+  test/canary.bats "a line written into a ticket during its gate reaches no lens"
+
+mutation "117 a lens's prompt reads the tracker again" "$LENSES_LIB" \
+  's/    \x27## The ticket that was implemented\x27 \\\n    \x27\x27 \\\n    "\$text" \\\n/    \x27## The ticket that was implemented\x27 \\\n    \x27\x27 \\\n    "\$(tracker_read_ticket "\$ticket")" \\\n/' \
+  test/lenses.bats "a lens's prompt carries the ticket it is handed"
+
+mutation "117 a lens's tags are read off the tracker again" "$LENSES_LIB" \
+  's/  tracker_pin_read "\$ticket" \|\| return 2\n  tags="\$\(tracker_text_field "\$TRACKER_PIN_TEXT" Tags\)"\n/  tags=\x27\x27\n/' \
+  test/lenses.bats "the tags a lens is gated on are read out of the text"
+
+mutation "117 a re-slice's text is not compared with the pin" "$FAILURES" \
+  's/  if \! tracker_pin_read "\$ticket"; then\n    failures__log "\$ticket: no re-slice/  TRACKER_PIN_TEXT="\$(tracker_read_ticket "\$ticket")"\n  if false; then\n    failures__log "\$ticket: no re-slice/' \
+  test/failures.bats "a re-slice is handed the ticket this run pinned"
+
+mutation "117 a re-slice's prompt reads the tracker again" "$FAILURES" \
+  's/    "## The ticket that was too big: \$ticket" \\\n    \x27\x27 \\\n    "\$text" \\\n/    "## The ticket that was too big: \$ticket" \\\n    \x27\x27 \\\n    "\$(tracker_read_ticket "\$ticket")" \\\n/' \
+  test/failures.bats "a re-slice's prompt carries the ticket it is handed"
+
+mutation "117 a retro's text is not compared with the pin" "$RETRO" \
+  's/  tracker_pin_read "\$ticket" \|\| rc=\$\?\n  case "\$rc" in\n    0\) text=/  TRACKER_PIN_TEXT="\$(tracker_read_ticket "\$ticket")"\n  case "\$rc" in\n    0) text=/' \
+  test/retro.bats "a retro is shown the ticket this run pinned"
+
+mutation "117 a retro's prompt reads the tracker again" "$RETRO" \
+  's/    \x27## The ticket\x27 \\\n    \x27\x27 \\\n    "\$text" \\\n/    \x27## The ticket\x27 \\\n    \x27\x27 \\\n    "\$(tracker_read_ticket "\$ticket")" \\\n/' \
+  test/retro.bats "a retro's prompt carries the ticket it is handed"
 
 # ── the canary ───────────────────────────────────────────────────────────────
 

@@ -402,6 +402,22 @@ ASK
   assert_output_contains "beside beta:   [01-alpha]"
 }
 
+@test "within a run that pinned its tracker, the disjunction is decided on the pinned surfaces" {
+  # [117]. The disjunction of [13] read `Write-surface:` off the file, so a
+  # process could narrow a ticket's surface away from a sibling in flight and have
+  # the two ground side by side over one file — or widen one into a clash nothing
+  # declared. Both ways, against the pin.
+  use_tickets 01-alpha 02-beta 07-overlaps-alpha
+  pack_run 'tracker_pin_take; tracker_pin_follow
+    perl -pi -e "s/^\*\*Write-surface:\*\* .*/**Write-surface:** \`src\/other.txt\`/" "$(tracker_local__path 07-overlaps-alpha)"
+    perl -pi -e "s/^\*\*Write-surface:\*\* .*/**Write-surface:** \`src\/alpha.txt\`/" "$(tracker_local__path 02-beta)"
+    concurrency_clashes 07-overlaps-alpha "01-alpha" && echo NARROWED-CLASH || echo NARROWED-FREE
+    concurrency_clashes 02-beta "01-alpha" && echo WIDENED-CLASH || echo WIDENED-FREE'
+  assert_success
+  assert_output_contains "NARROWED-CLASH"
+  assert_output_contains "WIDENED-FREE"
+}
+
 @test "two tickets with disjoint write-surfaces are ground at the same time" {
   use_tickets 01-alpha 02-beta
   set_config MAX_PARALLEL 2

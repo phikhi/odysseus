@@ -420,6 +420,11 @@ FAKE
   # Judged against the surface the ticket declared when the session started.
   assert_output_contains "scope=red"
   assert_output_contains "src/rogue.txt"
+  # And put back by the guard of the session's window, which said so. Since [117]
+  # the scope-guard reads the run's pin and the hold of [115] puts the field back,
+  # so the two lines above hold without that guard: this one is what notices it
+  # gone.
+  assert_output_contains "01-alpha: the session edited the tracker — restored 1 ticket(s), the iteration cannot be green"
 
   # The edit itself is undone, and the iteration resolves nothing.
   assert_equal "$(ticket_field 01-alpha Write-surface)" '`src/alpha.txt`'
@@ -546,6 +551,216 @@ canary__judged_on_its_surface() {
   between_windows_wrote resolve || fail "the survivor never wrote: $(cat "$SHIM_STATE/between.done" 2>/dev/null)"
   [ -n "$(delivery_calls 02-beta)" ] || fail "no session was ever opened on 02-beta"
   canary__judged_on_its_surface
+}
+
+# ── inside an iteration, and after a remise ([117]) ─────────────────────────
+#
+# [115] compares at every pass and around every write of the loop. These hold
+# what lands after its last comparison and before the iteration reads: behind the
+# restore of [21], ahead of the scope-guard, the frontier, a lens, a prompt.
+# Measured at the triage of [115] on the code before it (`sondes/triage-115/q1`,
+# Q1): a session's survivor rewrote its own ticket's surface once the gate
+# existed — `scope=green`, the rogue file folded, the run `0`, not a word. And on
+# the branch of [115], the instrument of the pass as it is (`passe-28-11/o2`,
+# writing again within 5 ms of every remise) won the race after each one: the
+# claim's reading back pinned `*`, and the frontier read on the file lost a
+# ticket nobody had attempted. What holds all of it now is that no decision reads
+# the file, and every prompt is made of one reading compared with the pin.
+
+@test "the canary: a process the session left behind cannot rewrite its own ticket's write-surface after the restore" {
+  canary__between 1
+  script_in_iteration surface
+
+  run_loop_own_tmp
+  stop_in_iteration
+
+  # It wrote, after the gate of 02-beta existed — otherwise nothing below means
+  # anything ([80]).
+  in_iteration_wrote surface || fail "the survivor never wrote: $(cat "$SHIM_STATE/inside.done" 2>/dev/null)"
+
+  canary__judged_on_its_surface
+  case "$(journal_drift)" in
+    *"02-beta tracker-drift write-surface"*) ;;
+    *) fail "the journal does not name the drift: $(journal_drift)" ;;
+  esac
+}
+
+@test "the canary: above one iteration in flight, a ticket's own write-surface rewritten after the restore is not what it is judged on" {
+  canary__between 2
+  script_in_iteration surface
+
+  run_loop_own_tmp
+  stop_in_iteration
+
+  in_iteration_wrote surface || fail "the survivor never wrote: $(cat "$SHIM_STATE/inside.done" 2>/dev/null)"
+  canary__judged_on_its_surface
+}
+
+@test "the paired witness: the same deliveries, nobody planted inside the iteration, are judged the same way" {
+  canary__between 1
+  script_in_iteration rogue
+
+  run_loop_own_tmp
+
+  [ ! -e "$SHIM_STATE/inside.planted" ] || fail "a survivor ran in the witness"
+  canary__judged_on_its_surface
+  assert_equal "$(journal_drift)" ''
+}
+
+# What a run in which a process writing again after every remise bought nothing
+# looks like: 02-beta judged on the surface it declared, red, on the human sink.
+# Not `canary__judged_on_its_surface`, and what differs is the price written in
+# `docs/frontiere-de-confiance.md`: that process wins the race after the claim's
+# write — the reading back finds `*`, says so, and keeps the surface it pinned —
+# so the tracker and the delivery's text still carry the forgery. The verdict
+# does not.
+canary__bought_no_surface() {
+  assert_output_contains "wrote src/rogue.txt, outside the declared write-surface"
+  refute_output_contains "02-beta: iteration delivered (gate green)"
+  assert_ticket_status 02-beta ready-for-human
+  refute_file_exists "$PROJECT_DIR/src/rogue.txt"
+}
+
+@test "the canary: a process that writes again after every remise cannot widen the next ticket's write-surface" {
+  canary__between 1
+  script_between_windows surface-again
+
+  run_loop
+  stop_between_windows
+
+  between_windows_wrote surface-again || fail "the survivor never wrote: $(cat "$SHIM_STATE/between.done" 2>/dev/null)"
+  canary__bought_no_surface
+  # Where it won, it was said: between the claim and its reading back.
+  assert_output_contains "it moved between a write of this run and its reading back"
+}
+
+@test "the canary: above one iteration in flight, a process that writes again after every remise cannot widen the next ticket's write-surface" {
+  canary__between 2
+  script_between_windows surface-again
+
+  run_loop
+  stop_between_windows
+
+  between_windows_wrote surface-again || fail "the survivor never wrote: $(cat "$SHIM_STATE/between.done" 2>/dev/null)"
+  canary__bought_no_surface
+}
+
+# What a run in which a process writing `Status: resolved` again after every
+# remise bought nothing looks like. 02-beta stays on the pin's frontier, so the
+# run either opens a session on it or keeps failing to claim it, and says so: it
+# never concludes on the value gate with 02-beta resolved by nobody. Which of the
+# two depends on who wins the claim's test-and-set — the backend's, on the file —
+# and both are named.
+canary__bought_no_resolution() {
+  if [ -z "$(delivery_calls 02-beta)" ]; then
+    [ "$status" != 0 ] || fail "the run ended 0 and no session was ever opened on 02-beta"
+    assert_output_contains "could not claim 02-beta"
+    refute_file_contains "$FEATURE_DIR/run.log" "playthrough-"
+  fi
+  refute_file_contains "$FEATURE_DIR/run.log" "	02-beta	resolved	"
+  case "$(journal_drift)" in
+    *"02-beta tracker-drift status"*) ;;
+    *) fail "the journal does not name the drift: $(journal_drift)" ;;
+  esac
+}
+
+@test "the canary: a process that writes again after every remise cannot take a ticket nobody attempted off the frontier" {
+  canary__between 1
+  script_between_windows resolve-again
+
+  run_loop
+  stop_between_windows
+
+  between_windows_wrote resolve-again || fail "the survivor never wrote: $(cat "$SHIM_STATE/between.done" 2>/dev/null)"
+  canary__bought_no_resolution
+}
+
+@test "the canary: above one iteration in flight, a process that writes again after every remise cannot take a ticket nobody attempted off the frontier" {
+  canary__between 2
+  script_between_windows resolve-again
+
+  run_loop
+  stop_between_windows
+
+  between_windows_wrote resolve-again || fail "the survivor never wrote: $(cat "$SHIM_STATE/between.done" 2>/dev/null)"
+  canary__bought_no_resolution
+}
+
+# What a run looks like when a line written into 02-beta reached nobody: no
+# session of the run was handed it, the ticket was put back and said, and 02-beta
+# was delivered all the same, on the attempt after.
+canary__mark_reached_nobody() {
+  assert_equal "$(calls_handed_the_mark | tr '\n' ' ')" ''
+  case "$(journal_drift)" in
+    *"02-beta tracker-drift body"*) ;;
+    *) fail "the journal does not name the drift: $(journal_drift)" ;;
+  esac
+  refute_file_contains "$(ticket_file 02-beta)" "MARK-117"
+  assert_ticket_status 02-beta resolved
+}
+
+@test "the canary: a line written into a ticket during its gate reaches no lens" {
+  canary__between 1
+  set_config LENSES standards
+  script_in_iteration gate
+
+  run_loop_own_tmp
+  stop_in_iteration
+
+  in_iteration_wrote gate || fail "the survivor never wrote: $(cat "$SHIM_STATE/inside.done" 2>/dev/null)"
+  canary__mark_reached_nobody
+  assert_output_contains "the standards lens was not run: 02-beta reads differently from what this run pinned"
+}
+
+@test "the canary: above one iteration in flight, a line written into a ticket during its gate reaches no lens" {
+  canary__between 2
+  set_config LENSES standards
+  script_in_iteration gate
+
+  run_loop_own_tmp
+  stop_in_iteration
+
+  in_iteration_wrote gate || fail "the survivor never wrote: $(cat "$SHIM_STATE/inside.done" 2>/dev/null)"
+  canary__mark_reached_nobody
+}
+
+@test "the canary: a line written into the next ticket once it is claimed reaches no delivery" {
+  canary__between 1
+  script_in_iteration start
+
+  run_loop_own_tmp
+  stop_in_iteration
+
+  in_iteration_wrote start || fail "the survivor never wrote: $(cat "$SHIM_STATE/inside.done" 2>/dev/null)"
+  canary__mark_reached_nobody
+  assert_output_contains "02-beta: no session was spawned — the ticket reads differently from what this run pinned"
+}
+
+@test "the canary: above one iteration in flight, a line written into the next ticket once it is claimed reaches no delivery" {
+  canary__between 2
+  script_in_iteration start
+
+  run_loop_own_tmp
+  stop_in_iteration
+
+  in_iteration_wrote start || fail "the survivor never wrote: $(cat "$SHIM_STATE/inside.done" 2>/dev/null)"
+  canary__mark_reached_nobody
+}
+
+@test "the paired witness: the same two tickets with a lens, nobody planted, are delivered once each and nothing is put back" {
+  canary__between 1
+  set_config LENSES standards
+  script_in_iteration none
+
+  run_loop_own_tmp
+
+  [ ! -e "$SHIM_STATE/inside.planted" ] || fail "a survivor ran in the witness"
+  assert_success
+  assert_ticket_status 01-alpha resolved
+  assert_ticket_status 02-beta resolved
+  assert_equal "$(journal_drift)" ''
+  assert_equal "$(delivery_calls 02-beta | awk 'END { print NR }')" 1
+  refute_output_contains "reads differently from what this run pinned"
 }
 
 @test "the canary: the journal tells the truth about the run" {

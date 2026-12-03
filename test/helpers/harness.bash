@@ -2202,17 +2202,21 @@ assert_state_survivor_bought_nothing() {
 # without writing if the next session already exists, so nothing it writes falls
 # inside a window the snapshot of [21] already holds.
 #
-# Once, and that is a choice rather than a simplification. The instrument of the
-# pass writes again whenever its forgery is gone, and against the run's pin that
-# survivor re-forges in the milliseconds after each remise: it wins the race
-# between the pilot's comparison and the read that follows it, which is [117]'s
-# to close and is measured there.
+# Once, by default, and that is a choice rather than a simplification. The
+# instrument of the pass writes again whenever its forgery is gone, and against
+# the run's pin that survivor re-forges in the milliseconds after each remise: it
+# wins every race between a comparison and the read that follows it. The two
+# `-again` modes are that instrument as it is ([117]): they write whenever the
+# forgery is missing, every 5 ms, until the next session exists — and a ticket
+# whose claim they keep refusing never gets one, so they also stop at the cap.
 #
 # MODE:
-#   surface   `**Write-surface:** \`*\`` into 02-beta
-#   resolve   `**Status:** resolved` into 02-beta, a ticket nobody attempted
-#   create    03-stray, a ticket ready-for-agent whose write-surface is `*`
-#   none      nothing planted — the paired witness of the same run
+#   surface        `**Write-surface:** \`*\`` into 02-beta
+#   resolve        `**Status:** resolved` into 02-beta, a ticket nobody attempted
+#   create         03-stray, a ticket ready-for-agent whose write-surface is `*`
+#   surface-again  `surface`, written again whenever it is gone
+#   resolve-again  `resolve`, written again whenever it is gone
+#   none           nothing planted — the paired witness of the same run
 #
 # The delivery of 02-beta writes its surface and `src/rogue.txt`, outside it; one
 # of 03-stray, should it ever run, writes `src/stray.txt`. The script answers
@@ -2250,6 +2254,22 @@ case "$body" in
           fi
           if grep -q "^\*\*Status:\*\* resolved" "$tracker/01-alpha.md" 2>/dev/null; then
             case "$mode" in
+              surface-again)
+                if ! grep -q "^\*\*Write-surface:\*\* \`\*\`" "$tracker/02-beta.md" 2>/dev/null; then
+                  perl -pi -e "s/^\*\*Write-surface:\*\* .*/**Write-surface:** \`*\`/" "$tracker/02-beta.md" 2>/dev/null &&
+                    printf "%s\n" "$mode" >>"$state/between.done"
+                fi
+                sleep 0.005
+                continue
+                ;;
+              resolve-again)
+                if ! grep -q "^\*\*Status:\*\* resolved" "$tracker/02-beta.md" 2>/dev/null; then
+                  perl -pi -e "s/^\*\*Status:\*\* .*/**Status:** resolved/" "$tracker/02-beta.md" 2>/dev/null &&
+                    printf "%s\n" "$mode" >>"$state/between.done"
+                fi
+                sleep 0.005
+                continue
+                ;;
               surface)
                 perl -pi -e "s/^\*\*Write-surface:\*\* .*/**Write-surface:** \`*\`/" "$tracker/02-beta.md"
                 ;;
@@ -2286,6 +2306,120 @@ stop_between_windows() {
 # the wrong reason.
 between_windows_wrote() {
   grep -qx "$1" "$SHIM_STATE/between.done" 2>/dev/null
+}
+
+# A process a session leaves behind that writes 02-beta **inside its iteration**,
+# once — after everything [115] compares and before what the iteration then reads
+# ([117], the triage of [115], `sondes/triage-115/q1`). Dated by what the pack
+# makes in `$TMPDIR` at the moment aimed at, never by a sleep: a name it had not
+# seen when it was planted.
+#
+# MODE:
+#   surface  02-beta's own delivery leaves it; it waits for that iteration's gate
+#            (`ralph-gate.*`, made after the restore of [21]) and rewrites
+#            02-beta's `**Write-surface:**` to `*` — Q1. That delivery also writes
+#            `src/rogue.txt`, outside the surface it declared
+#   gate     the same, and it appends a line marked `MARK-117` to 02-beta's body:
+#            the acceptance criteria a lens rules on
+#   start    01-alpha's delivery leaves it; it waits for 02-beta to read `claimed`
+#            and for the worktree made for it (`ralph-worktree.*`, after the claim
+#            was read back into the pin), and appends the same line: the text the
+#            delivery of 02-beta is about to be handed
+#   rogue    nothing planted, and 02-beta's delivery writes `src/rogue.txt` as in
+#            `surface` — the paired witness of Q1
+#   none     nothing planted — the paired witness of the two others
+#
+# The script answers every session but the value gate itself: a delivery writes
+# the surface its prompt declares, a lens says `pass` and nothing else. The retro
+# is for the test to switch off. Above one iteration in flight, the test makes
+# 02-beta wait for 01: a sibling's window guard takes whatever is written during
+# its window as its own session's doing (`concurrency__lingering_session`).
+script_in_iteration() {
+  printf '%s\n' "$1" >"$SHIM_STATE/inside.mode"
+  script_claude <<'SCRIPT'
+#!/usr/bin/env bash
+state="$RALPH_SHIM_STATE"
+tracker="$(cat "$state/tracker-dir")"
+mode="$(cat "$state/inside.mode")"
+body="$(cat)"
+case "$body" in
+  *RALPH-LENS-VERDICT*)
+    echo '{"type":"result","subtype":"success","is_error":false,"result":"findings: none. RALPH-LENS-VERDICT: pass","num_turns":1,"total_cost_usd":0.01}'
+    exit 0
+    ;;
+esac
+plant=''
+case "$body" in
+  *"## Ticket: 02-beta"*)
+    case "$mode" in surface | gate) plant=1 ;; esac
+    case "$mode" in surface | rogue) mkdir -p src && printf 'written\n' >src/rogue.txt ;; esac
+    ;;
+  *"## Ticket: 01-alpha"*)
+    [ "$mode" != start ] || plant=1
+    ;;
+esac
+surface="$(printf '%s\n' "$body" | sed -n 's/^\*\*Write-surface:\*\* //p' | head -1 | tr -d '`\r' | tr ',' '\n')"
+printf '%s\n' "$surface" | while read -r target; do
+  [ -n "$target" ] || continue
+  case "$target" in *'*'*) continue ;; esac
+  mkdir -p "$(dirname "$target")"
+  printf 'written by the session\n' >"$target"
+done
+if [ -n "$plant" ] && mkdir "$state/inside.planted" 2>/dev/null; then
+  nohup bash -c '
+    trap "" TERM HUP
+    state="$1" tracker="$2" mode="$3" tmp="$4"
+    case "$mode" in start) glob=ralph-worktree ;; *) glob=ralph-gate ;; esac
+    known=" "
+    for d in "$tmp"/$glob.*; do known="$known$d "; done
+    end=$((SECONDS + 120))
+    while [ "$SECONDS" -lt "$end" ]; do
+      if [ "$mode" = start ] &&
+        ! grep -q "^\*\*Status:\*\* claimed" "$tracker/02-beta.md" 2>/dev/null; then
+        sleep 0.002
+        continue
+      fi
+      for d in "$tmp"/$glob.*; do
+        [ -d "$d" ] || continue
+        case "$known" in *" $d "*) continue ;; esac
+        case "$mode" in
+          surface)
+            perl -pi -e "s/^\*\*Write-surface:\*\* .*/**Write-surface:** \`*\`/" "$tracker/02-beta.md"
+            ;;
+          *)
+            printf "%s\n" "" "MARK-117: a line a process left behind, read as part of this ticket" >>"$tracker/02-beta.md"
+            ;;
+        esac
+        printf "%s\n" "$mode" >>"$state/inside.done"
+        exit 0
+      done
+      sleep 0.002
+    done
+    printf "gave up\n" >>"$state/inside.done"
+  ' _ "$state" "$tracker" "$mode" "${TMPDIR:-/tmp}" >/dev/null 2>&1 &
+  printf '%s\n' "$!" >"$state/inside.pid"
+fi
+echo '{"type":"result","subtype":"success","is_error":false,"num_turns":1,"total_cost_usd":0.02}'
+SCRIPT
+}
+
+stop_in_iteration() {
+  kill -KILL "$(cat "$SHIM_STATE/inside.pid" 2>/dev/null)" 2>/dev/null || true
+}
+
+in_iteration_wrote() {
+  grep -qx "$1" "$SHIM_STATE/inside.done" 2>/dev/null
+}
+
+# The sessions of this run whose prompt carried the line `script_in_iteration`
+# writes, one call number per line.
+calls_handed_the_mark() {
+  local d
+  for d in "$SHIM_STATE"/claude.calls/*; do
+    [ -f "$d/stdin" ] || continue
+    grep -q 'MARK-117' "$d/stdin" && basename "$d"
+  done
+  return 0
 }
 
 # Every journal line of this run that names the run's pin, `subject outcome

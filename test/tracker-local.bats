@@ -1129,10 +1129,12 @@ tracker_ids >/dev/null
 
 @test "the pin is merged by a function that reads nothing but its arguments" {
   # Replaced in place, added at the end, the rest left as it was — and nothing
-  # read off the tracker: the arguments name tickets this one does not hold.
+  # read off the tracker: the arguments name tickets this one does not hold. A
+  # ticket it already carries keeps the write-surface it was pinned with ([117]):
+  # `e` and not `E`, while every other field of the new line is taken.
   pack_run 'tracker__pin_merge "$(printf "k1\ta\tb\tc\td\te\tf\tx-one\nk1\ta\tb\tc\td\te\tf\tx-two\n")" "$(printf "k2\tA\tB\tC\tD\tE\tF\tx-two\nk2\tN\tN\tN\tN\tN\tN\tx-new\n")"'
   assert_success
-  assert_equal "$output" "$(printf 'k1\ta\tb\tc\td\te\tf\tx-one\nk2\tA\tB\tC\tD\tE\tF\tx-two\nk2\tN\tN\tN\tN\tN\tN\tx-new')"
+  assert_equal "$output" "$(printf 'k1\ta\tb\tc\td\te\tf\tx-one\nk2\tA\tB\tC\tD\te\tF\tx-two\nk2\tN\tN\tN\tN\tN\tN\tx-new')"
 }
 
 @test "a pin taken on a tracker that refused a read pins nothing" {
@@ -1222,4 +1224,113 @@ tracker_ids >/dev/null
   assert_output_contains "alpha:claimed"
   assert_output_contains "beta:ready-for-agent"
   assert_output_contains "made:ready-for-human"
+}
+
+# ── what reads the pin ([117]) ───────────────────────────────────────────────
+
+@test "within a run that pinned its tracker, the frontier is the pin's and not the file's" {
+  # The fixtures' frontier, first read both ways: the rule is the backend's, the
+  # order is the backend's. Then four writes nobody of the run made, one per way
+  # a frontier read on the file moves — out (a status, a blocker), in (a status,
+  # a blocker cleared) — and the frontier of the pin does not move.
+  pack_run 'tracker_pin_take; tracker_pin_follow
+    printf "same:%s\n" "$([ "$(tracker_frontier)" = "$(tracker_pin_frontier)" ] && echo yes || echo no)"
+    dir="$(dirname "$(tracker_local__path 01-alpha)")"
+    perl -pi -e "s/^\*\*Status:\*\* .*/**Status:** resolved/" "$dir/02-beta.md"
+    perl -pi -e "s/^\*\*Blocked by:\*\* .*/**Blocked by:** 06/" "$dir/02-beta.md" 2>/dev/null
+    perl -pi -e "s/^\*\*Blocked by:\*\* .*/**Blocked by:** 05/" "$dir/07-overlaps-alpha.md"
+    perl -pi -e "s/^\*\*Status:\*\* .*/**Status:** ready-for-agent/" "$dir/09-escalated.md"
+    perl -pi -e "s/^\*\*Blocked by:\*\* .*/**Blocked by:** None/" "$dir/03-blocked.md"
+    printf "pin:%s\n" "$(select_frontier | tr "\n" " ")"
+    printf "file:%s\n" "$(tracker_frontier | tr "\n" " ")"'
+  assert_success
+  assert_output_contains "same:yes"
+  assert_output_contains "pin:01-alpha 02-beta 07-overlaps-alpha 08-no-write-surface "
+  assert_output_contains "file:01-alpha 03-blocked 08-no-write-surface 09-escalated "
+}
+
+@test "a blocker the pin carries as resolved unblocks, and only a write this run followed resolves one" {
+  pack_run 'tracker_pin_take; tracker_pin_follow
+    printf "before:%s\n" "$(tracker_pin_frontier | tr "\n" " ")"
+    perl -pi -e "s/^\*\*Status:\*\* .*/**Status:** resolved/" "$(tracker_local__path 01-alpha)"
+    printf "forged:%s\n" "$(tracker_pin_frontier | tr "\n" " ")"
+    tracker_pin_hold 01-alpha
+    tracker_mark_resolved 01-alpha
+    tracker_pin_follow 01-alpha
+    printf "after:%s\n" "$(tracker_pin_frontier | tr "\n" " ")"'
+  assert_success
+  assert_output_contains "before:01-alpha 02-beta 07-overlaps-alpha 08-no-write-surface "
+  assert_output_contains "forged:01-alpha 02-beta 07-overlaps-alpha 08-no-write-surface "
+  assert_output_contains "after:02-beta 03-blocked 07-overlaps-alpha 08-no-write-surface "
+}
+
+@test "a blocker resolves to its own id or to the one ticket named after its number, and nothing else" {
+  # The local backend's resolution, on the pin: an exact id, or a single
+  # `<dep>-…`; none, two, or a ticket that is not resolved, blocks. A word that is
+  # not a number is no blocker, as on both adapters.
+  pack_run 'ids="$(printf "\n01-alpha\n02-beta\n02-other\n06-resolved\n")"
+    st="$(printf "\nready-for-agent\t01-alpha\nresolved\t02-beta\nresolved\t02-other\nresolved\t06-resolved\n")"
+    for raw in "None" "06" "06-resolved.md" "06, None" "01" "02" "99" "06 01" "\`01\`"; do
+      if tracker__pin_unblocked "$raw" "$ids" "$st"; then echo "[$raw] open"; else echo "[$raw] blocked"; fi
+    done'
+  assert_success
+  assert_output_contains "[None] open"
+  assert_output_contains "[06] open"
+  assert_output_contains "[06-resolved.md] open"
+  assert_output_contains "[06, None] open"
+  assert_output_contains "[01] blocked"
+  assert_output_contains "[02] blocked"
+  assert_output_contains "[99] blocked"
+  assert_output_contains "[06 01] blocked"
+  assert_output_contains "[\`01\`] open"
+}
+
+@test "a surface that moved between a write of the run and its reading back is said, and not pinned" {
+  # The race [115] left: a write of the loop, then somebody else's, then the
+  # reading back. The race itself is staged here, between the write and the
+  # follow, the one place a process that writes again after every remise lands.
+  pack_run 'tracker_pin_take; tracker_pin_follow
+    tracker_pin_hold 02-beta
+    tracker_mark_ready 02-beta
+    perl -pi -e "s/^\*\*Write-surface:\*\* .*/**Write-surface:** \`*\`/" "$(tracker_local__path 02-beta)"
+    tracker_pin_follow 02-beta
+    printf "%s" "$TRACKER_PIN_SAID"
+    printf "pinned:%s\n" "$(tracker_pin_field 02-beta Write-surface)"
+    printf "surface:%s\n" "$(gate_write_surface 02-beta)"'
+  assert_success
+  assert_output_contains "$(printf '02-beta\ttracker-drift write-surface\t')"
+  assert_output_contains "it moved between a write of this run and its reading back"
+  assert_output_contains 'pinned:`src/beta.txt`'
+  assert_output_contains "surface:src/beta.txt"
+}
+
+@test "within a run that pinned its tracker, a write-surface is read off the pin and never off the file" {
+  # And an id the pin does not carry declares nothing this run judges by. Outside
+  # a pin — the drain, a bare call — the field, as it always was.
+  pack_run 'printf "bare:%s\n" "$(gate_write_surface 02-beta)"
+    tracker_pin_take; tracker_pin_follow
+    perl -pi -e "s/^\*\*Write-surface:\*\* .*/**Write-surface:** \`*\`/" "$(tracker_local__path 02-beta)"
+    cp "$(tracker_local__path 02-beta)" "$(dirname "$(tracker_local__path 02-beta)")/10-new.md"
+    printf "pinned:%s\n" "$(gate_write_surface 02-beta)"
+    printf "unpinned:[%s]\n" "$(gate_write_surface 10-new)"'
+  assert_success
+  assert_output_contains "bare:src/beta.txt"
+  assert_output_contains "pinned:src/beta.txt"
+  assert_output_contains "unpinned:[]"
+}
+
+@test "a ticket read for a prompt is the one this run pinned, or nothing at all" {
+  pack_run 'printf "bare:%s\n" "$(tracker_pin_read 02-beta && printf "%s" "$TRACKER_PIN_TEXT" | head -1)"
+    tracker_pin_take; tracker_pin_follow
+    if tracker_pin_read 02-beta; then echo "same:$([ "$TRACKER_PIN_TEXT" = "$(tracker_read_ticket 02-beta)" ] && echo yes)"; fi
+    printf "\nMARK-117: a line nobody of this run wrote\n" >>"$(tracker_local__path 02-beta)"
+    rc=0; tracker_pin_read 02-beta || rc=$?
+    printf "moved:%s text:[%s]\n" "$rc" "$TRACKER_PIN_TEXT"
+    rc=0; tracker_pin_read 99-nothing || rc=$?
+    printf "unpinned:%s\n" "$rc"'
+  assert_success
+  assert_output_contains "bare:# 02"
+  assert_output_contains "same:yes"
+  assert_output_contains "moved:1 text:[]"
+  assert_output_contains "unpinned:1"
 }
