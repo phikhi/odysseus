@@ -881,8 +881,10 @@ retro_wanted() {
 
 # ── the subagent ─────────────────────────────────────────────────────────────
 
+# The ticket is handed in as TEXT, the one reading `retro_run` compared with the
+# run's pin ([117]), and never read here.
 retro__prompt() {
-  local ticket="$1" outcome="$2" receipt="$3"
+  local ticket="$1" outcome="$2" receipt="$3" text="$4"
   printf '%s\n' \
     'You are the retro subagent of an automated delivery loop. One iteration on the' \
     'ticket below has just been gated, and this is the last thing that happens to it.' \
@@ -895,7 +897,7 @@ retro__prompt() {
     '' \
     '## The ticket' \
     '' \
-    "$(tracker_read_ticket "$ticket" 2>/dev/null || printf '(the ticket could not be read)\n')" \
+    "$text" \
     '' \
     "## The audit receipt for this iteration (outcome: $outcome)" \
     '' \
@@ -1232,7 +1234,7 @@ retro_strand() {
 retro_run() {
   local ticket="$1" outcome="$2" verdicts="${3:-}" rollback="${4:-0}"
   local dir stream findings receipt gist why supersedes adr decision because escalate
-  local capability posture answered=none result prompt
+  local capability posture answered=none result prompt text rc
 
   RALPH_RETRO_QUOTA=''
   RALPH_RETRO_LESSON=''
@@ -1261,6 +1263,26 @@ retro_run() {
     return 0
   fi
 
+  # The ticket this judge reads, read once and compared with the run's pin, and its
+  # prompt made of that very text ([117]). Read after the marking, which the pin
+  # followed, so a ticket that reads differently now is one somebody else wrote
+  # since: no judge is shown it — what it distils is told to every later session
+  # of the night — and the hold this iteration ends on (`tracker_pin_answer`) puts
+  # it back and says so. A tracker that would not hand it over is the sentence it
+  # always was.
+  text=''
+  rc=0
+  tracker_pin_read "$ticket" || rc=$?
+  case "$rc" in
+    0) text="$TRACKER_PIN_TEXT" ;;
+    1)
+      receipt_note "no lesson was distilled from this iteration: the ticket read differently from what this run pinned when the retro's prompt was made, so a judge would have read a ticket this run did not take"
+      retro__log "$ticket: no retro — the ticket reads differently from what this run pinned"
+      return 0
+      ;;
+  esac
+  [ -n "$text" ] || text='(the ticket could not be read)'
+
   receipt="$(receipt_render "$ticket" 2>/dev/null)" || receipt=''
   if [ -z "$receipt" ]; then
     receipt_note "no lesson was distilled from this iteration: the retro reads the audit receipt, and this one could not be rendered"
@@ -1281,7 +1303,7 @@ retro_run() {
   # long as it was missing, put that line in front of this judge (measured,
   # `sondes/ticket-97/q1`) — and what this judge distils is what every later
   # session of the night is told.
-  prompt="$(retro__prompt "$ticket" "$outcome" "$receipt")" || {
+  prompt="$(retro__prompt "$ticket" "$outcome" "$receipt" "$text")" || {
     rm -rf "$dir"
     return 0
   }

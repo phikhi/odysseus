@@ -1771,3 +1771,41 @@ SCRIPT
   run retro_call_stdin 2
   assert_output_contains "read the suite before the ticket"
 }
+
+# ── [117] the ticket a judge reads is one reading, compared with the pin ─────
+
+@test "a retro is shown the ticket this run pinned, or no judge at all" {
+  # Read after the marking, which the pin followed: a ticket that reads
+  # differently by then is one somebody else wrote since, and what a retro
+  # distils is told to every later session of the night. No judge, said, and the
+  # hold the iteration ends on puts it back.
+  use_tickets 01-alpha
+  pack_run 'retro_open >/dev/null
+    RETRO=on
+    tracker_pin_take; tracker_pin_follow
+    printf "\nMARK-117: a line nobody of this run wrote\n" >>"$(tracker_local__path 01-alpha)"
+    retro_run 01-alpha resolved "standards=green"
+    echo done'
+  assert_success
+  assert_output_contains "01-alpha: no retro — the ticket reads differently from what this run pinned"
+  assert_equal "$(claude_call_count)" "0"
+}
+
+@test "the paired witness: the same retro, on the ticket as this run pinned it, goes on to its receipt" {
+  use_tickets 01-alpha
+  pack_run 'retro_open >/dev/null
+    RETRO=on
+    tracker_pin_take; tracker_pin_follow
+    retro_run 01-alpha resolved "standards=green"
+    echo done'
+  assert_success
+  refute_output_contains "no retro — the ticket reads differently"
+}
+
+@test "a retro's prompt carries the ticket it is handed, and reads no tracker of its own" {
+  use_tickets 01-alpha
+  pack_run 'retro__prompt 01-alpha resolved "a receipt" "HANDED-117: the text this judge was handed"'
+  assert_success
+  assert_output_contains "HANDED-117: the text this judge was handed"
+  refute_output_contains "Write the alpha marker file"
+}

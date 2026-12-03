@@ -599,7 +599,7 @@ receipt__meta() {
       "$stopped"
   attempt="$(receipt__fact attempt)"
   if [ -n "$attempt" ]; then
-    printf -- '- attempt: %s. `Failures:` is a retry budget and not a history — it is cleared on delivery ([26]) — so this is the value the ticket carried when this session was spawned, read after the tracker was restored from its pre-session snapshot, plus one.\n' \
+    printf -- '- attempt: %s. `Failures:` is a retry budget and not a history — it is cleared on delivery ([26]) — so this is the value the run pinned for the ticket when this session was spawned — the count as the loop last wrote it, and never a reading of the file after the session ([117]) — plus one.\n' \
       "$attempt"
   fi
   printf -- '- iteration %s of this run, in `%s`\n' \

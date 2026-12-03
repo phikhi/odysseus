@@ -223,15 +223,20 @@ loop_request_stop() {
 # `lang_session_rules` for the prose, `tracker_session_rule` for the tracker — and
 # two of them say out loud what they do **not** cover, which is the half a typed
 # sentence never says.
+#
+# **The ticket is handed in as TEXT and never read here** ([117]): it is the one
+# reading `loop__iterate` compared with the run's pin (`tracker_pin_read`). A read
+# in this substitution was a second one, after that comparison and a few
+# milliseconds before the spawn.
 loop_session_prompt() {
-  local ticket="$1"
+  local ticket="$1" text="$2"
   printf '%s\n' \
     'You are running one iteration of an autonomous delivery loop. You have exactly' \
     'one task: implement the ticket below, completely, and stop.' \
     '' \
     "## Ticket: $ticket" \
     '' \
-    "$(tracker_read_ticket "$ticket")" \
+    "$text" \
     '' \
     '## Where the rest of the context lives' \
     '' \
@@ -317,9 +322,12 @@ loop__prompt_brief() {
 # behind put its own line in the next ticket's prompt (measured at the triage of
 # [111], `sondes/triage-111/q1`, Q2). `session_spawn` makes the file now, and it
 # has a name only for the instant the opener takes to unlink it.
+#
+# The ticket's text is the reading `loop__iterate` compared with the run's pin
+# just before ([117]), left by `tracker_pin_read` in this shell.
 loop_spawn_session() {
   local ticket="$1" outfile="$2" prompt rc=0
-  prompt="$(loop_session_prompt "$ticket")"
+  prompt="$(loop_session_prompt "$ticket" "$TRACKER_PIN_TEXT")"
   session_spawn "$prompt" "$outfile" || rc=$?
   return "$rc"
 }
@@ -836,13 +844,33 @@ loop__pin_said() {
 # ([115]). The hold is not a formality on this path: an answer the pilot did not
 # land is an iteration whose writes nothing vouches for, so they read as
 # somebody else's and are put back, said, before the ticket is given back.
+#
+# Whether there is a claim to give back is decided on the pin and not on the file
+# ([117]): the hold has just put the ticket back to it, and what a process writes
+# after that hold is the one thing a reading of the file here would see.
 loop__give_back() {
-  local ticket="$1"
+  local ticket="$1" status
   tracker_pin_hold "$ticket"
-  if [ "$(tracker_field "$ticket" Status 2>/dev/null || true)" = claimed ]; then
-    tracker_unclaim "$ticket"
+  if tracker_pin_posed; then
+    status="$(tracker_pin_field "$ticket" Status || true)"
+  else
+    status="$(tracker_field "$ticket" Status 2>/dev/null || true)"
   fi
-  tracker_pin_follow "$ticket"
+  # A refusal is said and survived. The status used to be read off a tracker that
+  # had just refused to answer — read as nothing, so nothing was attempted; the
+  # pin says `claimed` whatever the tracker does, and an unclaim it refuses would
+  # otherwise end the pilot under errexit (found by the suite: a forge refusing its
+  # listing). The claim stays, and the liveness sweep of [12] is what frees it.
+  if [ "$status" = claimed ]; then
+    if tracker_unclaim "$ticket"; then
+      tracker_pin_follow "$ticket"
+    else
+      tracker_pin_follow
+      loop_log "$ticket: could not be given back — the tracker refused the write, so its claim stays where it is until the liveness sweep frees it"
+    fi
+  else
+    tracker_pin_follow
+  fi
   loop__pin_said
 }
 
@@ -936,7 +964,7 @@ loop__iterate() {
   local ticket="$1" n="$2" tree="$3" start="$4" provisioned="${5:-0}"
   local outfile base pre seen tracker_pin rc turns cost tokens outcome tracker_says
   local tracker_written changed commit mark emit attempt posture='' drift=''
-  local drift_lines witness_note
+  local drift_lines witness_note prompt_refused
   local RALPH_ROLLBACK_FAILED=0
   # What this iteration's retro distilled, for its answer ([112]): set by
   # `retro_run` in this frame, the way `RALPH_RETRO_QUOTA` is, and local for the
@@ -1057,6 +1085,35 @@ loop__iterate() {
   # not a commit, and a session that commits its work moves the branch.
   base="$(gate_tree_snapshot)" || base=""
   pre="$(proc_git rev-parse HEAD 2>/dev/null)" || pre=""
+  # The ticket this session is handed, read **once** and compared with the run's
+  # pin, and the prompt made of that very text ([117]) — never of a second reading:
+  # `loop_session_prompt` used to read it again inside the substitution that builds
+  # the prompt, after everything here and a few milliseconds before the spawn, so
+  # whatever wrote the ticket in between wrote the session's instructions.
+  #
+  # A ticket that reads differently from what this run pinned is put back and said
+  # here, in this shell — and before the snapshots below, which are the baseline of
+  # [21]'s window: a remise taken after them would be read by the guard as this
+  # session's own edit, and undone. And no session is opened on it: what the
+  # session would have read is not what this run took, so this attempt is spent the
+  # way a session whose prompt channel was held is spent ([111]) — nothing
+  # delivered, judged as such, retried or escalated by the failure policy. A process
+  # that writes it again after every remise therefore costs this ticket its night,
+  # and never puts a word in front of a session.
+  #
+  # A tracker that would not hand the ticket over gets no session either: the
+  # prompt used to be made all the same, around an empty ticket.
+  prompt_refused=0
+  tracker_pin_read "$ticket" || prompt_refused=$?
+  if [ "$prompt_refused" = 1 ]; then
+    tracker_pin_hold "$ticket"
+    tracker_pin_follow
+    loop_log "$ticket: no session was spawned — the ticket reads differently from what this run pinned, so its text is not what this run would hand a session; put back, and this attempt is spent with nothing delivered"
+    receipt_note "no session was spawned for this iteration: the ticket read differently from what this run pinned when its prompt was made"
+  elif [ "$prompt_refused" != 0 ]; then
+    loop_log "$ticket: no session was spawned — the tracker would not hand over the ticket, and its text is the whole of what a session is asked to do; this attempt is spent with nothing delivered"
+    receipt_note "no session was spawned for this iteration: the tracker would not hand over the ticket when its prompt was made"
+  fi
   # Where the loop's own register of tracker writes stands, taken *before* both
   # snapshots below and not after: anything the pilot appends between them is then
   # excluded from the guards rather than missed, and over-excluding costs a ticket
@@ -1081,7 +1138,8 @@ loop__iterate() {
   seen="$(failures_tracker_snapshot)"
   tracker_pin="$(tracker_snapshot)" || tracker_pin=""
   rc=0
-  loop_spawn_session "$ticket" "$outfile" || rc=$?
+  [ "$prompt_refused" != 0 ] ||
+    loop_spawn_session "$ticket" "$outfile" || rc=$?
   # A session that was never spawned, because a channel it would have been handed —
   # the prompt it reads ([111]) or the stream it writes ([97]) — was held by
   # somebody else. A failed attempt like a crash, and said: a process of this user
@@ -1190,7 +1248,21 @@ loop__iterate() {
   # session could have written into its own ticket — and sanitised before the
   # arithmetic, because a field a human hand-edited is a string and `set -u` turns
   # `$((abc + 1))` into a dead iteration.
-  attempt="$(tracker_field "$ticket" Failures 2>/dev/null || true)"
+  #
+  # Off the run's pin and no longer off the file ([117]), like every decision of
+  # an iteration: the pin holds the count as the loop last wrote it — the claim
+  # followed it, and nothing of this iteration has written it since. **What it buys
+  # is not measured**, and that is written rather than implied: a write before the
+  # session is put back by the compared reading above, one during it by the restore
+  # of [21], and what is left is the instant between that restore and this line, in
+  # which a process writing without pause lands inside the bracket of the guard's
+  # note and is absorbed by its reading back. The run-real test written for it was
+  # green on the code before this ticket, and went.
+  if tracker_pin_posed; then
+    attempt="$(tracker_pin_field "$ticket" Failures || true)"
+  else
+    attempt="$(tracker_field "$ticket" Failures 2>/dev/null || true)"
+  fi
   case "$attempt" in '' | *[!0-9]*) attempt=0 ;; esac
   receipt_fact attempt "$((attempt + 1))"
 
@@ -1633,19 +1705,16 @@ loop__next_ticket() {
   proc_lines "$frontier"
   for candidate in ${PROC_LINES[@]+"${PROC_LINES[@]}"}; do
     [ -n "$candidate" ] || continue
-    # A ticket the run's pin does not carry is not one this run may claim ([115]):
-    # it is either a ticket an iteration in flight is about to hand back — a child
-    # of its re-slice, a ticket its session gave itself, which its own quarantine
-    # is about to escalate — or one nobody of this run wrote, which the next
-    # comparison with nothing in flight sends to a human. Measured before this line
-    # at MAX_PARALLEL=2: a ticket a session created in its own window was claimed
-    # by the pilot before that window closed, the claim put it in the register of
-    # [13], and the quarantine then exempted it as the loop's own. What the
-    # frontier says of the tickets the pin *does* carry is still read off the
-    # tracker here, and that is [117]'s.
-    if tracker_pin_posed && ! tracker_pin_line "$candidate" >/dev/null; then
-      continue
-    fi
+    # No ticket the run's pin does not carry is a candidate, and nothing here has
+    # to skip one ([115], then [117]): the frontier is the pin's
+    # (`tracker_pin_frontier`), so it lists no other. A ticket the pin does not
+    # carry is either one an iteration in flight is about to hand back — a child of
+    # its re-slice, a ticket its session gave itself, which its own quarantine is
+    # about to escalate — or one nobody of this run wrote, which the next
+    # comparison with nothing in flight sends to a human. Measured at
+    # MAX_PARALLEL=2 before [115]: a ticket a session created in its own window was
+    # claimed by the pilot before that window closed, the claim put it in the
+    # register of [13], and the quarantine then exempted it as the loop's own.
     concurrency_clashes "$candidate" "$inflight" && continue
     printf '%s\n' "$candidate"
     return 0
@@ -1719,7 +1788,16 @@ loop__start() {
   tracker_pin_hold "$ticket"
   loop__pin_said
   if ! tracker_claim "$ticket" "pid:$$"; then
-    tracker_pin_follow "$ticket"
+    # Closed without being read back ([117]): a refused claim is no write of this
+    # run, and a reading taken here pins whatever refused it. Measured with the
+    # frontier of the pin in place and this bracket still followed, against the
+    # process of `sondes/passe-28-11/o2` as it is — it writes `Status: resolved`
+    # again within 5 ms of each remise: the claim it refused was followed, the pin
+    # read 02-beta as resolved, the frontier of the pin lost a ticket nobody had
+    # attempted, and the run ended `0` on the value gate (O3 again, by the back
+    # door). Whatever the refusal left is somebody else's, and the next comparison
+    # puts it back.
+    tracker_pin_follow
     loop__claim_refused "$ticket"
     rm -rf "$pin"
     sterile=$((sterile + 1))

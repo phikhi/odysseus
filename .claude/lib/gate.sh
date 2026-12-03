@@ -3538,13 +3538,34 @@ GATE_SURFACE_FIELD='Write-surface'
 #      nothing, and an id this tracker does not hold, are both that answer
 #   2  the tracker would not say, and there is no surface to judge anything
 #      against — the callers below escalate rather than measure
+#
+# **Within a run that pinned its tracker, the surface is the pinned one, and the
+# file is not read at all** ([117]). Measured at the triage of [115]
+# (`sondes/triage-115/q1`): a process the session left behind waited for this
+# iteration's gate to exist — after the restore of [21] — and rewrote its own
+# ticket's surface to `*`; the read that stood here took it a few milliseconds
+# later, and the rogue file was folded, `scope=green`, twice out of two. The pin
+# holds the surface as the run took it or created the ticket, and no reading back
+# ever replaces it (`tracker__pin_merge`). Every reader of this function is a
+# decision — the scope-guard and its owner walk, the disjunction of [13], a lens's
+# trigger, the children of a re-slice — so all of them read the pin through it.
+#
+# An id the pin does not carry declares nothing this run judges by, and that is
+# the first answer and not the third: it is a ticket a session gave itself, which
+# the quarantine is about to send to a human, and a write into what it declares
+# is a write into no ticket's surface. The drain pins nothing of this kind and
+# reads the field, as it always did.
 gate_write_surface() {
   local declared rc=0
-  declared="$(tracker_field "$1" "$GATE_SURFACE_FIELD" 2>/dev/null)" || rc=$?
-  case "$rc" in
-    0 | 1) ;;
-    *) return 2 ;;
-  esac
+  if tracker_pin_posed; then
+    declared="$(tracker_pin_field "$1" "$GATE_SURFACE_FIELD")" || declared=''
+  else
+    declared="$(tracker_field "$1" "$GATE_SURFACE_FIELD" 2>/dev/null)" || rc=$?
+    case "$rc" in
+      0 | 1) ;;
+      *) return 2 ;;
+    esac
+  fi
   gate_authored_list "$(printf '%s' "$declared" | tr -d '`,')"
 }
 

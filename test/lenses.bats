@@ -180,6 +180,38 @@ FAKE
   assert_equal "$(lens_call_count security)" "1"
 }
 
+@test "the tags a lens is gated on are read out of the text the run's pin compared" {
+  # [117]. A process that took `Tags: security` off a ticket during its gate
+  # dropped the lens gated on it, on a line nobody compared. Read out of one
+  # reading compared with the pin, a ticket that reads differently is "would not
+  # say", and the caller runs the lens. Outside a pin, the field as it was.
+  lens_ticket 01-tagged 'src/auth/token.txt' 'security'
+  pack_run 'rc=0; lenses_has_tag 01-tagged security || rc=$?; printf "bare:%s\n" "$rc"
+    tracker_pin_take; tracker_pin_follow
+    rc=0; lenses_has_tag 01-tagged security || rc=$?; printf "pinned:%s\n" "$rc"
+    rc=0; lenses_has_tag 01-tagged visible || rc=$?; printf "other:%s\n" "$rc"
+    perl -pi -e "s/^\*\*Tags:\*\*.*$//" "$(tracker_local__path 01-tagged)"
+    rc=0; lenses_has_tag 01-tagged security || rc=$?; printf "dropped:%s\n" "$rc"'
+  assert_success
+  assert_output_contains "bare:0"
+  assert_output_contains "pinned:0"
+  assert_output_contains "other:1"
+  assert_output_contains "dropped:2"
+}
+
+@test "a lens's prompt carries the ticket it is handed, and reads no tracker of its own" {
+  # [117]: the text is the one reading `lenses_review` compared with the pin. A
+  # read here would be a second one, after that comparison.
+  lens_ticket 01-plain 'src/plain.txt'
+  pack_run 'base="$(gate_tree_snapshot)"
+    mkdir -p src && printf "written\n" >src/plain.txt
+    tree="$(gate_tree_snapshot)"
+    lenses__write_prompt standards 01-plain "$base" "$tree" "HANDED-117: the text this lens was handed"'
+  assert_success
+  assert_output_contains "HANDED-117: the text this lens was handed"
+  refute_output_contains "A ticket written by test/lenses.bats."
+}
+
 # ── the registry is a registry ───────────────────────────────────────────────
 
 @test "a lens the pack does not ship runs without the gate knowing about it" {

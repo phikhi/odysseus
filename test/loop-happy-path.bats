@@ -1425,3 +1425,64 @@ pin__flaky_backend() {
     *) fail "the journal does not name the ticket: $(journal_drift)" ;;
   esac
 }
+
+# ── [117] what an iteration reads is the pin, or one reading compared with it ─
+
+@test "the delivery's prompt carries the ticket it is handed, and reads no tracker of its own" {
+  # The text is the one reading `loop__iterate` compared with the run's pin. A
+  # read in the renderer was a second one, after that comparison and a few
+  # milliseconds before the spawn.
+  use_tickets 01-alpha
+  local script="$RALPH_TEST_DIR/render.sh"
+  cat >"$script" <<'ASK'
+eval "$(awk '/^loop_session_prompt\(\) \{/,/^}/; /^loop__prompt_lessons\(\) \{/,/^}/; /^loop__prompt_brief\(\) \{/,/^}/' "$RALPH_DIR/loop.sh")"
+loop_session_prompt 01-alpha "HANDED-117: the text this session was handed"
+ASK
+  pack_run ". '$script'"
+  assert_success
+  assert_output_contains "## Ticket: 01-alpha"
+  assert_output_contains "HANDED-117: the text this session was handed"
+  refute_output_contains "Write the alpha marker file"
+}
+
+@test "whether a claim is given back is decided on the pin" {
+  # The hold of the give-back puts the ticket back to the pin; what a process
+  # writes after that hold is the one thing a reading of the file there would see.
+  # The race is staged here by holding nothing: the file says `resolved`, the pin
+  # says the run claimed it, and the claim is given back.
+  use_tickets 01-alpha 02-beta
+  local script="$RALPH_TEST_DIR/give-back.sh"
+  cat >"$script" <<'ASK'
+eval "$(awk '/^loop__give_back\(\) \{/,/^}/' "$RALPH_DIR/loop.sh")"
+loop__pin_said() { :; }
+tracker_pin_take; tracker_pin_follow
+tracker_pin_hold 02-beta; tracker_claim 02-beta pid:1; tracker_pin_follow 02-beta
+perl -pi -e 's/^\*\*Status:\*\* .*/**Status:** resolved/' "$(tracker_local__path 02-beta)"
+tracker_pin_hold() { :; }
+loop__give_back 02-beta
+ASK
+  pack_run ". '$script'"
+  assert_success
+  assert_ticket_status 02-beta ready-for-agent
+}
+
+@test "a delivery whose ticket the tracker would not hand over spawns no session" {
+  # [117]: the delivery's prompt is made of one reading of the ticket. The prompt
+  # used to be made all the same around a refused read, and a session was handed a
+  # ticket with nothing in it. The backend refuses only from an iteration's
+  # worktree, so that the run's pin is taken and its claim made.
+  use_tickets 01-alpha
+  set_config RETRO off
+  set_config LENSES ''
+  set_config STERILE_K 2
+  pin__flaky_backend
+  printf '%s\n' 'tracker_flaky_read_ticket() { case "$PWD" in */ralph-worktree.*) return 2 ;; esac; tracker_local_read_ticket "$@"; }' \
+    >>"$PACK_DIR/lib/tracker-flaky.sh"
+  harness__commit "test: a backend that will not hand a ticket to an iteration"
+
+  run_loop
+  assert_output_contains "01-alpha: no session was spawned — the tracker would not hand over the ticket"
+  refute_output_contains "reads differently from what this run pinned"
+  assert_equal "$(delivery_calls 01-alpha)" ''
+}
+

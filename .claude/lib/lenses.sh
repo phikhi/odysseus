@@ -237,10 +237,24 @@ lenses__triggered_by() {
 #   2  the tracker would not say, which is neither ([82]). The field is taken
 #      into a variable rather than piped into `tr`, for the reason
 #      `gate_write_surface` is: a pipeline's status is its last command's.
+#
+# **Read out of the text the lens would judge, compared with the run's pin**
+# ([117]), and not off the tracker a second time. `Tags:` is no field of the pin,
+# but it is a line of the body, which the pin's digest covers: a process that took
+# `Tags: security` off a ticket during its gate dropped the one lens gated on it —
+# a judge fewer, decided on a line nobody compared. A text that reads differently
+# from what this run pinned is "would not say", and the caller runs the lens.
+# A text that carries no `Tags:` line at all is asked of the backend as it always
+# was: a backend may hold tags outside the body (a label), and the digest covers
+# nothing of those — written at its row of `docs/frontiere-de-confiance.md`.
 lenses_has_tag() {
   local ticket="$1" want="$2" tag tags rc=0
   want="$(printf '%s' "$want" | tr 'A-Z' 'a-z')"
-  tags="$(tracker_field "$ticket" 'Tags' 2>/dev/null)" || rc=$?
+  tracker_pin_read "$ticket" || return 2
+  tags="$(tracker_text_field "$TRACKER_PIN_TEXT" Tags)"
+  if [ -z "$tags" ] && ! printf '%s\n' "$TRACKER_PIN_TEXT" | grep -q -e '^\*\*Tags:\*\*' -e '^Tags:'; then
+    tags="$(tracker_field "$ticket" 'Tags' 2>/dev/null)" || rc=$?
+  fi
   case "$rc" in
     0 | 1) ;;
     *) return 2 ;;
@@ -380,7 +394,31 @@ lenses_review() {
     return 1
   fi
 
-  if ! prompt="$(lenses__write_prompt "$name" "$ticket" "$base" "$tree")"; then
+  # The acceptance criteria this judge rules on are the ticket's, read once by this
+  # branch and compared with the run's pin, and the prompt made of that very text
+  # ([117]). It was read inside the substitution below, during the gate — after
+  # the restore of [21], and a process the judged session left behind had the
+  # whole gate to rewrite what "done" means for this ticket. A ticket that reads
+  # differently from what this run pinned gets no judge: this branch cannot vouch
+  # for anything, and it is red. Not put back from here — a branch is a process of
+  # its own, and what it would say dies with it — but by the bracket the failure
+  # policy opens next, in the shell that persists, which says it.
+  tracker_pin_read "$ticket" || rc=$?
+  case "$rc" in
+    0) ;;
+    1)
+      printf 'the %s lens was not run: %s reads differently from what this run pinned, so the acceptance criteria it would rule on are not the ones this run took — refusing to pass it\n' \
+        "$name" "$ticket"
+      return 1
+      ;;
+    *)
+      printf 'the %s lens was not run: the tracker would not hand over %s, so there are no acceptance criteria to rule on — refusing to pass it\n' \
+        "$name" "$ticket"
+      return 1
+      ;;
+  esac
+
+  if ! prompt="$(lenses__write_prompt "$name" "$ticket" "$base" "$tree" "$TRACKER_PIN_TEXT")"; then
     printf 'the %s lens has nothing to review: this iteration changed no file the gate can see\n' \
       "$name"
     return 1
@@ -552,8 +590,11 @@ lenses_findings() {
 # direct call is what covers it, and that is deliberate rather than an oversight:
 # `lenses_review` is public, and a caller that hands it a base equal to its tree
 # has to get a refusal and not a verdict.
+#
+# The ticket is handed in as TEXT, the one reading `lenses_review` compared with
+# the run's pin ([117]), and never read here.
 lenses__write_prompt() {
-  local name="$1" ticket="$2" base="$3" tree="$4" files max truncated=0
+  local name="$1" ticket="$2" base="$3" tree="$4" text="$5" files max truncated=0
 
   # This module has three readers of a list, and [51] made each one answer the
   # question [33] asks — paths or patterns — beside itself rather than once for
@@ -582,7 +623,7 @@ lenses__write_prompt() {
     '' \
     '## The ticket that was implemented' \
     '' \
-    "$(tracker_read_ticket "$ticket")" \
+    "$text" \
     '' \
     '## The files this iteration changed' \
     '' \

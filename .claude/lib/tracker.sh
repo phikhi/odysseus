@@ -874,6 +874,8 @@ TRACKER_PIN_SNAP=''
 # The ids the tracker holds and the pin does not carry, set by
 # `tracker_pin_hold_all` for the pilot to decide on.
 TRACKER_PIN_UNKNOWN=''
+# The one reading of a ticket a prompt is made of, set by `tracker_pin_read` ([117]).
+TRACKER_PIN_TEXT=''
 
 # The key a snapshot is filed under: its own digest, so that two readings of an
 # unchanged tracker are one entry and a pin line can name the snapshot it was
@@ -965,6 +967,17 @@ tracker__pin_find() {
 # place, a new one is added at the end. Pure — it reads nothing but its two
 # arguments and writes nothing but its answer — because two shells apply it, and
 # a test can then hold it to exactly what it is.
+#
+# **A ticket it already carries keeps the `Write-surface` it was pinned with**
+# ([117]). No write of the loop touches that field of a ticket that exists — a
+# claim, a marking, a counter, a note, a `Blocked by:` all leave it — so a reading
+# that says otherwise read somebody else's write, and the one place such a write
+# lands is the race between a write of the loop and its reading back. Measured on
+# the branch of [115]: the process of `sondes/passe-28-11/o2`, which writes again
+# within 5 ms of each remise, lands between the claim's hold and its follow, and
+# the follow pinned `*` — so a scope-guard reading the pin would have read the
+# forgery all the same. The surface is the contract of a ticket as this run took
+# it or created it, and only that; what the follow saw instead is said there.
 tracker__pin_merge() {
   local pin="$1" new="$2" line id fresh ids=$'\n' out='' put
   proc_lines "$new"
@@ -978,6 +991,7 @@ tracker__pin_merge() {
     case "$ids" in
       *$'\n'"$id"$'\n'*)
         put="$(tracker__pin_find "$new" "$id")" || put="$line"
+        put="$(tracker__pin_surface_kept "$line" "$put")"
         out="$out$put"$'\n'
         ids="${ids/$'\n'"$id"$'\n'/$'\n'}"
         ;;
@@ -995,6 +1009,29 @@ tracker__pin_merge() {
     esac
   done
   printf '%s' "$out"
+}
+
+# The pin line NEW, with the `Write-surface` of the pin line WAS: field six of a
+# pin line, after the key and four fields. By expansion — both are lines this
+# module wrote, and a line always carries its seven tabs.
+tracker__pin_surface_kept() {
+  local was="$1" new="$2" head='' rest n
+  rest="$was"
+  for n in 1 2 3 4 5; do rest="${rest#*$'\t'}"; done
+  was="${rest%%$'\t'*}"
+  rest="$new"
+  for n in 1 2 3 4 5; do
+    head="$head${rest%%$'\t'*}"$'\t'
+    rest="${rest#*$'\t'}"
+  done
+  printf '%s' "$head$was"$'\t'"${rest#*$'\t'}"
+}
+
+# The `Write-surface` of a state line (no key): field five.
+tracker__state_surface() {
+  local rest="$1" n
+  for n in 1 2 3 4; do rest="${rest#*$'\t'}"; done
+  printf '%s' "${rest%%$'\t'*}"
 }
 
 # One finding, kept for the caller to say.
@@ -1047,6 +1084,181 @@ tracker_pin_ids() {
     id="$(tracker__pin_line_id "$line")" || continue
     printf '%s\n' "$id"
   done
+}
+
+# ── what reads the pin ([117]) ───────────────────────────────────────────────
+#
+# [115] made the pin true and left it unread: an iteration still took the
+# `Write-surface:` it is judged against, the `Status:` and `Blocked by:` that make
+# the frontier, the `Failures:` it is counted on and the whole body four prompts
+# are made of off the file, **after** the restore of [21] and a few milliseconds
+# before using them. Measured at the triage of [115] (`sondes/triage-115/q1`): a
+# process a session left behind waited for the gate of that very iteration and
+# rewrote its ticket's surface to `*` — `scope=green`, the rogue file folded, the
+# run `0`, not a word, twice out of two. No comparison placed at the edges of an
+# iteration sees it; only a decision that does not read the file does.
+#
+# So the decisions read the pin (`tracker_pin_field`, `tracker_pin_frontier`) and
+# every prompt is made of one reading that was compared with it
+# (`tracker_pin_read`). What none of them reads is `TRACKER__PIN` itself.
+
+# The frontier as this run pinned it: every ticket the pin carries whose pinned
+# `Status:` is `ready-for-agent` and whose pinned `Blocked by:` names only tickets
+# the pin carries as `resolved`, in the order the pin carries them. Non-zero when
+# no pin is posed — the caller asks the backend then, as it always did.
+#
+# **Derived from the pin, and not the backend's frontier intersected with it.** The
+# triage left the two open. Intersecting keeps the backend's word on who enters and
+# needs a second answer for who leaves: a ticket the pin says eligible and the file
+# excludes is a divergence to put back, and then the frontier is read again — and a
+# process that writes again whenever its forgery is gone (`sondes/passe-28-11/o2` as
+# it is, every 5 ms) wins every one of those readings, so the run either loops or
+# concludes on a frontier it does not have (O3: a ticket nobody attempted, gone,
+# run `0`). Deriving reads nothing that a process can write between two lines of
+# the pilot. What it costs is the rule, written a third time — both adapters apply
+# it (`tracker_local__is_unblocked`, `forge__is_unblocked`): a status, and every
+# blocker named by a bare number resolved. It is the rule of the `frontier`
+# operation as this interface states it (lib/select.sh), not one of a backend's.
+#
+# **The order is the backend's and is not re-derived**: the pin carries its tickets
+# in the order `tracker_ids` listed them when this run took it — min-NN on both
+# backends of this pack — and what the loop created since at the end, where the
+# next number puts it anyway.
+#
+# A blocker resolves the way the local backend resolves one: the ticket of that
+# exact id, or the one ticket named `<dep>-…`. None, or more than one, blocks — an
+# unknown dependency is never safe to assume met, and an ambiguous one is refused
+# for [27]'s reason. The forge resolves `01-wrong` to ticket 01 where this blocks;
+# stricter, and written here rather than discovered.
+tracker_pin_frontier() {
+  local rest line state id ids=$'\n' statuses=$'\n' status blocked n
+  tracker_pin_posed || return 1
+  # Walked by expansion, twice, and never through `proc_lines`: the resolution
+  # below walks lists of its own.
+  rest="$TRACKER__PIN"
+  while [ -n "$rest" ]; do
+    case "$rest" in
+      *$'\n'*) line="${rest%%$'\n'*}" rest="${rest#*$'\n'}" ;;
+      *) line="$rest" rest='' ;;
+    esac
+    state="${line#*$'\t'}"
+    id="$state"
+    for n in 1 2 3 4 5 6; do id="${id#*$'\t'}"; done
+    [ -n "$id" ] || continue
+    ids="$ids$id"$'\n'
+    statuses="$statuses${state%%$'\t'*}"$'\t'"$id"$'\n'
+  done
+  rest="$TRACKER__PIN"
+  while [ -n "$rest" ]; do
+    case "$rest" in
+      *$'\n'*) line="${rest%%$'\n'*}" rest="${rest#*$'\n'}" ;;
+      *) line="$rest" rest='' ;;
+    esac
+    state="${line#*$'\t'}"
+    status="${state%%$'\t'*}"
+    [ "$status" = ready-for-agent ] || continue
+    blocked="$state"
+    for n in 1 2 3; do blocked="${blocked#*$'\t'}"; done
+    blocked="${blocked%%$'\t'*}"
+    id="$state"
+    for n in 1 2 3 4 5 6; do id="${id#*$'\t'}"; done
+    [ -n "$id" ] || continue
+    tracker__pin_unblocked "$blocked" "$ids" "$statuses" || continue
+    printf '%s\n' "$id"
+  done
+  return 0
+}
+
+# Whether every dependency BLOCKED names is one of IDS that STATUSES
+# (`status<TAB>id` lines) carries as resolved. Split on commas and blanks, as both
+# adapters split it, and never by an unquoted expansion: a `*` in a field a session
+# can write would be a glob against the pilot's working directory.
+tracker__pin_unblocked() {
+  local raw="$1" ids="$2" statuses="$3" rest dep hit count id irest
+  raw="${raw//,/ }"
+  rest="$raw "
+  while [ -n "$rest" ]; do
+    dep="${rest%% *}"
+    rest="${rest#* }"
+    case "$dep" in
+      [0-9]*) ;;
+      *) continue ;; # "None", prose, punctuation
+    esac
+    dep="${dep%.md}"
+    case $'\n'"$ids"$'\n' in
+      *$'\n'"$dep"$'\n'*) hit="$dep" ;;
+      *)
+        hit='' count=0
+        irest="$ids"
+        # The last line may come without its newline, and `${irest#*$'\n'}` would
+        # then hand back the same string for ever.
+        while [ -n "$irest" ]; do
+          case "$irest" in
+            *$'\n'*) id="${irest%%$'\n'*}" irest="${irest#*$'\n'}" ;;
+            *) id="$irest" irest='' ;;
+          esac
+          case "$id" in
+            "$dep"-*) hit="$id" count=$((count + 1)) ;;
+          esac
+        done
+        [ "$count" = 1 ] || return 1
+        ;;
+    esac
+    case $'\n'"$statuses"$'\n' in
+      *$'\n'resolved$'\t'"$hit"$'\n'*) ;;
+      *) return 1 ;;
+    esac
+  done
+  return 0
+}
+
+# One ticket, read **once**, and whether what was read is what this run pinned —
+# the "digest of what was read" of [111], for the four readers that make a prompt
+# out of a ticket. The text is left in `TRACKER_PIN_TEXT` and is the one thing a
+# caller renders: nothing reads the ticket again between this comparison and the
+# prompt, so there is no window between the two.
+#
+#   0  the text is the one this run pinned — or no pin is posed (the drain, a bare
+#      `pack_run`), and the text is simply the tracker's
+#   1  it reads differently from what this run pinned, or this run pinned nothing
+#      for it: `TRACKER_PIN_TEXT` is left empty, and nothing may be made of it.
+#      Not put back here — this may run in a substitution, and a remise has to be
+#      said by the shell that persists: the caller holds the ticket
+#      (`tracker_pin_hold`) where it can, or the next bracket of the iteration does
+#   2  the tracker would not hand it over
+#
+# The comparison is of a `cksum`, the pin's digest, and that is the one place a
+# reader of the pin compares a digest rather than fields: a prompt is the whole
+# text. `cksum` is arithmetic on bytes and anybody who can write the ticket can
+# make a text with the digest the pin holds; that is written at its row in
+# `docs/frontiere-de-confiance.md`.
+tracker_pin_read() {
+  local id="${1:-}" body rc=0 line digest n
+  TRACKER_PIN_TEXT=''
+  [ -n "$id" ] || return 2
+  body="$(tracker_read_ticket "$id" 2>/dev/null)" || rc=$?
+  case "$rc" in
+    0 | 1) ;;
+    *) return 2 ;;
+  esac
+  if tracker_pin_posed; then
+    line="$(tracker_pin_line "$id")" || return 1
+    for n in 1 2 3 4 5; do line="${line#*$'\t'}"; done
+    digest="$(printf '%s\n' "$body" | cksum | awk '{ print $1 "." $2 }')"
+    [ "$digest" = "${line%%$'\t'*}" ] || return 1
+  fi
+  TRACKER_PIN_TEXT="$body"
+  return 0
+}
+
+# One field out of a ticket's text, read the way both adapters read it out of a
+# body (`tracker_local__field_of_file`, `forge__field_of`): the first `**Name:**`
+# or `Name:` line, trailing blanks trimmed. For a predicate that has to be decided
+# on the text a reader compared, and not on a second reading of the tracker.
+tracker_text_field() {
+  printf '%s\n' "$1" |
+    sed -n "s/^\*\*$2:\*\*[[:space:]]*//p; s/^$2:[[:space:]]*//p" |
+    awk 'NR == 1 { sub(/[[:space:]]+$/, ""); print }'
 }
 
 # The pin of this run, taken once by the pilot ([115]): after the preflight and
@@ -1245,7 +1457,7 @@ tracker__pin_put_back() {
 # divergence at the next comparison and says so, which is loud and wrong, and is
 # what a tracker that stopped answering in the middle of a write costs.
 tracker_pin_follow() {
-  local id snap key line lines='' seen=$'\n'
+  local id snap key line lines='' seen=$'\n' pinned now
   tracker_pin_posed || return 0
   TRACKER__OPEN=0
   TRACKER__HELD=''
@@ -1260,6 +1472,16 @@ tracker_pin_follow() {
     if ! line="$(tracker_state_of "$id")"; then
       tracker__pin_say "$id" 'tracker-drift unreadable' "$id could not be read back after this run wrote it, so this run's pin still holds what it said before — and the next comparison will read this run's own write as somebody else's."
       continue
+    fi
+    # A surface that moved between the hold and here is not this run's write
+    # ([117]): the merge keeps the pinned one, and this says what was read instead.
+    # The tracker keeps it — the snapshot just taken holds it, so no remise can
+    # reach it — and every comparison of this ticket after this one says it again.
+    if pinned="$(tracker_pin_field "$id" Write-surface)"; then
+      now="$(tracker__state_surface "$line")"
+      if [ "$now" != "$pinned" ]; then
+        tracker__pin_say "$id" 'tracker-drift write-surface' "$id reads \`Write-surface: ${now:-nothing}\` where this run pinned \`${pinned:-nothing}\`, and it moved between a write of this run and its reading back — no write of this run touches that field. This run goes on judging $id against what it pinned; the tracker keeps what was written there, and the next comparison of $id says so again."
+      fi
     fi
     lines="$lines$key"$'\t'"$line"$'\n'
     case $'\n'"$TRACKER__WROTE" in

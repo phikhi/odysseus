@@ -2264,6 +2264,45 @@ kill \"\$(cat \"\$RALPH_SHIM_STATE/holder.pid\")\" 2>/dev/null || true"
   assert_equal "$(claude_call_count)" "0"
 }
 
+@test "a re-slice is handed the ticket this run pinned, or no planner at all" {
+  # [117]: every acceptance criterion a planner is told to carry comes out of one
+  # reading of the ticket, compared with the run's pin. A ticket that reads
+  # differently gets no planning session — it needs a human — and the bracket of
+  # the marking that follows puts it back.
+  use_tickets 07-overlaps-alpha
+  pack_run 'proc_channel_preflight
+    tracker_pin_take; tracker_pin_follow
+    printf "\nMARK-117: a line nobody of this run wrote\n" >>"$(tracker_local__path 07-overlaps-alpha)"
+    rc=0
+    failures_reslice 07-overlaps-alpha || rc=$?
+    printf "rc=%s\n" "$rc"'
+  assert_output_contains "rc=1"
+  assert_output_contains "07-overlaps-alpha: no re-slice — the ticket reads differently from what this run pinned"
+  assert_equal "$(claude_call_count)" "0"
+}
+
+@test "the paired witness: the same ticket, as this run pinned it, gets its planner" {
+  use_tickets 07-overlaps-alpha
+  pack_run 'proc_channel_preflight
+    tracker_pin_take; tracker_pin_follow
+    rc=0
+    failures_reslice 07-overlaps-alpha || rc=$?
+    printf "rc=%s\n" "$rc"'
+  refute_output_contains "no re-slice — the ticket reads differently"
+  assert_equal "$(claude_call_count)" "1"
+  run claude_call_stdin 1
+  assert_output_contains "## The ticket that was too big: 07-overlaps-alpha"
+  assert_output_contains "**Write-surface:** \`src/alpha.txt\`, \`src/eta.txt\`"
+}
+
+@test "a re-slice's prompt carries the ticket it is handed, and reads no tracker of its own" {
+  use_tickets 07-overlaps-alpha
+  pack_run 'failures__reslice_prompt 07-overlaps-alpha /tmp/plan "HANDED-117: the text this planner was handed"'
+  assert_success
+  assert_output_contains "HANDED-117: the text this planner was handed"
+  refute_output_contains "**Write-surface:** \`src/alpha.txt\`"
+}
+
 @test "a plan that splits nothing is not a split" {
   use_tickets 07-overlaps-alpha
   set_config SOFT_LIMIT_TOKENS 5000

@@ -1268,6 +1268,17 @@ failures_reslice() {
   # also read rather than let travel because `loop.sh` sources this under
   # `set -e`: a bare assignment from a function that returns `2` ends the run.
   surface="$(gate_write_surface "$ticket")" || return 1
+  # The ticket the planner is handed, read once and compared with the run's pin
+  # ([117]), and its prompt made of that text: a re-slice is the one place the loop
+  # writes tickets of its own, and every acceptance criterion it is told to carry
+  # comes out of this reading. A ticket that reads differently from what this run
+  # pinned gets no planning session — it needs a human, in this function's own
+  # vocabulary — and the bracket of the marking that follows puts it back and says
+  # so. Before the snapshots below, which are this planner's window.
+  if ! tracker_pin_read "$ticket"; then
+    failures__log "$ticket: no re-slice — the ticket reads differently from what this run pinned, so the acceptance criteria a planner would carry are not the ones this run took"
+    return 1
+  fi
   plan="$(mktemp "${TMPDIR:-/tmp}/ralph-reslice.XXXXXX")" || return 1
   # Where the planning session's stream is made, for the instant `session_spawn`
   # takes to open and unlink it ([97]). Nothing reads that stream — what this tier
@@ -1301,7 +1312,7 @@ failures_reslice() {
   # Handed over as text, and made nameless by `session_spawn` ([111]): it was
   # `$plan.prompt` until then, a name beside the plan's in `$TMPDIR` for as long
   # as it took the planning session to start.
-  prompt="$(failures__reslice_prompt "$ticket" "$plan")"
+  prompt="$(failures__reslice_prompt "$ticket" "$plan" "$TRACKER_PIN_TEXT")"
   session_spawn "$prompt" "$out" || rc=$?
   if [ -n "${RALPH_SESSION_REFUSAL:-}" ]; then
     failures__gap "$ticket: the re-slice session was never spawned — $(session_refused_channel) could not be opened on a channel no other process holds: $RALPH_SESSION_REFUSAL"
@@ -1529,9 +1540,11 @@ failures__plan_title() {
 }
 
 # Everything the planning session gets. It inherits no conversation either, and
-# it is told where the plan goes and that the repository is not it.
+# it is told where the plan goes and that the repository is not it. The ticket is
+# handed in as TEXT, the one reading `failures_reslice` compared with the run's
+# pin ([117]), and never read here.
 failures__reslice_prompt() {
-  local ticket="$1" plan="$2"
+  local ticket="$1" plan="$2" text="$3"
   printf '%s\n' \
     'You are re-slicing one ticket of an autonomous delivery loop. A session just ran' \
     'out of context trying to deliver it in one go, which means the slice is too big.' \
@@ -1539,7 +1552,7 @@ failures__reslice_prompt() {
     '' \
     "## The ticket that was too big: $ticket" \
     '' \
-    "$(tracker_read_ticket "$ticket")" \
+    "$text" \
     '' \
     '## Where the rest of the context lives' \
     '' \
