@@ -122,7 +122,7 @@
 #   receipt_fact KEY VALUE...    record one fact (last write wins)
 #   receipt_note SENTENCE...     record one line the run said out loud
 #   receipt_gap SENTENCE...      record one thing that did not happen
-#   receipt_keep_branch NAME FILE   keep a red branch's output while it exists
+#   receipt_keep_branch NAME TEXT [TOTAL]   keep what a red branch said, as the gate read it
 #   receipt_branches             the red branches kept, one name per line
 #   receipt_branch_text NAME     what that branch had to say
 #   receipt_render TICKET        the document on stdout
@@ -334,39 +334,56 @@ receipt_gap() {
   return 0
 }
 
-# What a red branch had to say, kept while the gate's directory still exists.
+# What a red branch had to say, as the gate read it: TEXT is the last lines of the
+# branch's output, each with its newline, and TOTAL how many lines it wrote in all
+# (the number of lines of TEXT when it is not given).
 #
-# Taken *during* the gate and not after it, which is [06]'s constraint and not a
-# convenience: a lens's branch output lives under the gate's `$TMPDIR` directory —
-# its prompt and its stream have no name there ([94], [97]) and die with the branch
-# — `gate_run` removes it, and after that the only trace of a model's
-# findings is twenty lines that scrolled past on stdout. This receipt is the one
-# place they can survive the night.
+# Handed the text, and never a path to read it from ([116]). It read a file of the
+# gate's directory, `$dir/<branch>.out`, which a process the judged session left
+# behind could replace before this read it — and through this copy it then spoke to
+# the next attempt's brief and to the retro, of this ticket and of the next. The
+# gate reads each red branch once, off a channel with no name, and hands the text
+# here and to the console; what is kept is what the branch said.
+#
+# Kept here and nowhere else, which is [06]'s constraint: a lens's prompt, its
+# stream and its output die with its branch, and after that the only trace of a
+# model's findings is twenty lines that scrolled past on stdout. This receipt is the
+# one place they can survive the night.
 receipt_keep_branch() {
-  local name="$1" file="$2" total line skip=0
+  local name="$1" text="${2:-}" total="${3:-}" line n=0 i=0 kept
+  local -a lines
   [ -n "${RALPH_RECEIPT:-}" ] || return 0
-  [ -n "$name" ] && [ -s "$file" ] || return 0
-  total="$(awk 'END { print NR + 0 }' "$file")"
-  if [ "$total" -gt "$RECEIPT_MAX_LINES" ]; then
-    skip=$((total - RECEIPT_MAX_LINES))
-    receipt__put "branch"$'\t'"$name"$'\t'"(the first $skip line(s) of $total are not kept here: this branch is quoted from the end)"
+  [ -n "$name" ] && [ -n "$text" ] || return 0
+  # Into lines first, so that the count that decides what is kept is the text's
+  # own. A blank line is content, which `proc_lines` would drop, and the last line
+  # is kept when it has no newline after it. Read by `read` from a pipe of `printf`
+  # and not walked by expansion: `${rest%%$'\n'*}` is quadratic in the length of a
+  # line in bash 3.2 — measured delivering [116], seven seconds for one line of a
+  # hundred kilobytes, and a test runner prints longer ones — and a heredoc or a
+  # here-string is a named file for an instant ([108]). A process substitution is a
+  # pipe, `/dev/fd/63`.
+  while IFS= read -r line || [ -n "$line" ]; do
+    lines[n]="$line"
+    n=$((n + 1))
+  done < <(printf '%s' "$text")
+  case "$total" in '' | *[!0-9]*) total="$n" ;; esac
+  [ "$total" -ge "$n" ] || total="$n"
+  kept="$n"
+  if [ "$kept" -gt "$RECEIPT_MAX_LINES" ]; then
+    i=$((kept - RECEIPT_MAX_LINES))
+    kept="$RECEIPT_MAX_LINES"
+  fi
+  if [ "$total" -gt "$kept" ]; then
+    receipt__put "branch"$'\t'"$name"$'\t'"(the first $((total - kept)) line(s) of $total are not kept here: this branch is quoted from the end)"
     receipt__put "branch"$'\t'"$name"$'\t'
   fi
-  # One record per line of output, which is what makes a branch'"'"'s text fit a store
-  # of lines at all — and it is also what keeps this the one source here that cannot
-  # forge a record: a line of a file has no newline in it to close one with.
-  #
-  # Read from the file itself, the first `skip` lines passed over, and not from a
-  # heredoc of `tail`: bash 3.2 makes a heredoc a named file under `/var/tmp` for an
-  # instant ([108]), and a blank line of a branch's output is content here, which
-  # `proc_lines` would drop. The last line is kept when it has no newline after it.
-  while IFS= read -r line || [ -n "$line" ]; do
-    if [ "$skip" -gt 0 ]; then
-      skip=$((skip - 1))
-      continue
-    fi
-    receipt__put "branch"$'\t'"$name"$'\t'"$line"
-  done <"$file"
+  # One record per line, which is what makes a branch's text fit a store of lines
+  # at all — and it is also what keeps this the one source here that cannot forge a
+  # record: a line has no newline in it to close one with.
+  while [ "$i" -lt "$n" ]; do
+    receipt__put "branch"$'\t'"$name"$'\t'"${lines[i]}"
+    i=$((i + 1))
+  done
   receipt__put "branches"$'\t'"$name"
   return 0
 }
@@ -527,7 +544,7 @@ receipt__findings() {
     [ -n "$(receipt_branch_text "$name")" ] || continue
     if [ "$printed" = 0 ]; then
       printf '## Findings\n\n'
-      printf 'What each red branch had to say. For a review lens this is the only copy: the prompt and the stream have no name, and live only as long as the lens'"'"'s own branch.\n\n'
+      printf 'What each red branch had to say, read once by the gate off a channel with no name, and quoted from there. For a review lens this is the only copy: its prompt, its stream and its output had no name either, and lived only as long as the lens'"'"'s own branch.\n\n'
       printed=1
     fi
     printf '### %s — red\n\n' "$name"
@@ -639,14 +656,19 @@ receipt_render() {
   receipt__unjudged
   receipt__meta
   printf '\n## Where this receipt comes from\n\n'
-  printf 'Assembled by the process that measured this iteration, from the gate'"'"'s own verdicts, the branch output it collected before removing its temporary directory, and the objects the loop wrote. It does **not** read `run.log`: that file lives under `.scratch/`, which no check in this pack guards, so the session this receipt is about can rewrite it.\n\n'
+  printf 'Assembled by the process that measured this iteration, from the gate'"'"'s own verdicts, the output of each red branch as the gate read it once when it collected the branch, and the objects the loop wrote. It does **not** read `run.log`: that file lives under `.scratch/`, which no check in this pack guards, so the session this receipt is about can rewrite it.\n\n'
   # And where it was *assembled*, which until [96] this paragraph did not say and
   # the head of `lib/receipt.sh` got wrong ([24]: named on every iteration, not
   # once in a document somebody has to go and find).
   printf 'Assembled nowhere a name reaches: the evidence above was held in a variable of the shell that measured this iteration and on a descriptor of a file unlinked before a byte was written to it — a file used only once `lsof` had shown, after the unlink, that nothing but that shell held it and that nothing had been written into it in the instant it had a name ([103]) — and every program this run launched without having written it — the session, the project'"'"'s commands, curl, which reads no configuration file at all, the operator'"'"'s included ([105]), and git, with whatever its configuration makes it run: a configured hook, a `core.fsmonitor`, from this repository or from the operator'"'"'s `~/.gitconfig` ([104]) — was started holding nothing but its stdin, stdout and stderr, and the hook *directory* is read by no git of this run at all ([102]). So neither the session this receipt is about nor anything it left running could reach it — the operator'"'"'s own token command included, on a remote backend: it is evaluated holding nothing but its stdout, its stderr and `/dev/null`, because a script under the operator'"'"'s `HOME` is a file a session writes, and [105] measured one rewritten by the session it judged write four lines into this document ([106]) — with the exceptions this run did not close: a descriptor in flight between two processes in a socket message at the instant of that check, which it cannot see and nobody measured; and, on a system that names another process'"'"'s descriptors by path such as Linux'"'"'s `/proc`, any process of the same user, after that check as before it.\n\n'
   # The half this does not hold, in the same breath as the half it does. A document
   # that claimed both would be back where [96] found it.
-  printf 'One source above is not of that kind, and here is where that is said rather than left to be found: the quoted output of a red branch under **Findings** is read from a file in the gate'"'"'s temporary directory, which a process of this run can write to ([94] measured the bound that was refused, and why). Since [92] nothing in that file is a verdict — those come from the branches'"'"' own exit statuses — so what a process writing there buys is the wording of that section, and never a colour.\n'
+  #
+  # Until [116] it named a whole source: the quoted output of a red branch was read
+  # from a file of the gate's temporary directory, which a process of the run could
+  # replace. What is left of it is narrower and is the branch's own: what wrote on
+  # its channel.
+  printf 'One source above is written by what it quotes, and here is where that is said rather than left to be found: the output of a red branch under **Findings** was read once, off a file unlinked before a byte was written to it and opened by the gate before the branch was started — but the branch itself writes there, with everything it starts: for `tests` and `typecheck`, the project'"'"'s own commands and whatever they leave running, which are the tests of the session this receipt is about, and for a review lens, the session of that lens. Since [92] nothing in that output is a verdict — those come from the branches'"'"' own exit statuses — so what writing there buys is the wording of that section, and never a colour.\n'
   return 0
 }
 

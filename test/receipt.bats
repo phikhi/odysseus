@@ -199,8 +199,35 @@ OUT"
 
   assert_file_contains "$(receipt_path 01-alpha)" "the first 20 line(s) of 30 are not kept here"
   assert_file_contains "$(receipt_path 01-alpha)" "suite line 30"
+  # And the console still gets its twenty, whatever the receipt keeps: the gate
+  # reads a branch once, as many lines as the larger of the two readers wants, and
+  # hands each its share ([116]).
+  local said="$output"
   run bash -c "grep -c 'suite line' '$(receipt_path 01-alpha)'"
   assert_equal "$output" "10"
+  assert_equal "$(printf '%s\n' "$said" | grep -c 'suite line')" "20"
+}
+
+@test "what a branch said is kept line for line: a blank line, a last line with no newline, the lines it did not hand" {
+  # The copy is handed a text and not a file since [116], and walks it itself. A
+  # blank line of a branch's output is content, the last line counts when nothing
+  # ends it, and TOTAL — what the branch wrote in all — is what the receipt says it
+  # did not keep, not what it was handed.
+  pack_run 'proc_channel_preflight
+    receipt_open
+    receipt_keep_branch tests "$(printf "first\n\n  indented\nlast, unterminated")" 9
+    printf "<%s>\n" "$(receipt_branch_text tests)"
+    receipt_keep_branch scope "$(printf "only\n")"
+    printf "<%s>\n" "$(receipt_branch_text scope)"
+    receipt_close'
+  assert_success
+  assert_output_contains "<(the first 5 line(s) of 9 are not kept here: this branch is quoted from the end)
+
+first
+
+  indented
+last, unterminated>"
+  assert_output_contains "<only>"
 }
 
 @test "the findings of a red review lens survive the gate's own tmpdir" {
@@ -1062,9 +1089,14 @@ PROBE
   # what the check of [103] cannot see, and one is a property of another platform.
   assert_file_contains "$(receipt_path 01-alpha)" "a descriptor in flight between two processes"
   assert_file_contains "$(receipt_path 01-alpha)" "any process of the same user, after that check as before it"
-  # The half it does not hold, named in the same breath.
-  assert_file_contains "$(receipt_path 01-alpha)" "One source above is not of that kind"
-  assert_file_contains "$(receipt_path 01-alpha)" "a process of this run can write to"
+  # The half it does not hold, named in the same breath. Narrower since [116]: the
+  # output of a red branch is read once off a channel with no name, and what can
+  # still write there is the branch itself and what it starts — the session's own
+  # tests among them.
+  assert_file_contains "$(receipt_path 01-alpha)" "One source above is written by what it quotes"
+  assert_file_contains "$(receipt_path 01-alpha)" "read once, off a file unlinked before a byte was written to it"
+  assert_file_contains "$(receipt_path 01-alpha)" "the tests of the session this receipt is about"
+  refute_file_contains "$(receipt_path 01-alpha)" "a process of this run can write to"
   assert_file_contains "$(receipt_path 01-alpha)" "never a colour"
 }
 

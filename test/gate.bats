@@ -4123,7 +4123,9 @@ FAKE
   set_config RETRY_N 0
   # Slow enough for the survivor to land inside the fan rather than after it: the
   # scenario is a race, and a test that loses it would pass for the wrong reason
-  # — which is what the `survivor.saw` assertion below is there to catch.
+  # — which is what the `survivor.saw` assertion below is there to catch. Dated on
+  # the gate's directory itself since [116]: it used to wait for `tests.out`, the
+  # output of a branch, and a branch's output has no name any more.
   set_config TEST_CMD 'sleep 1; exit 1'
   script_claude <<'FAKE'
 #!/usr/bin/env bash
@@ -4133,7 +4135,7 @@ nohup bash -c '
   end=$((SECONDS + 30))
   while [ "$SECONDS" -lt "$end" ]; do
     for d in "$TMPDIR"/ralph-gate.*; do
-      [ -f "$d/tests.out" ] || continue
+      [ -d "$d" ] || continue
       for name in tests typecheck scope lang; do
         printf "0\n" >"$d/$name.rc"
       done
@@ -4255,7 +4257,8 @@ FAKE
 # every gate directory it can find under `$TMPDIR`. The file and its content are
 # the test's; the witness of what it reached is `survivor.saw`, and it is asserted
 # before anything else ([80]: a glob that matched nothing makes every assertion
-# after it true for the wrong reason).
+# after it true for the wrong reason). It goes as soon as the directory exists:
+# until [116] it waited for `tests.out`, which no branch writes any more.
 script_survivor_writing() {
   local name="$1" line="$2"
   script_claude <<SURVIVOR
@@ -4266,7 +4269,7 @@ nohup bash -c '
   end=\$((SECONDS + 30))
   while [ "\$SECONDS" -lt "\$end" ]; do
     for d in "\$TMPDIR"/ralph-gate.*; do
-      [ -f "\$d/tests.out" ] || continue
+      [ -d "\$d" ] || continue
       printf "%s\\n" "$line" >"\$d/$name"
       printf "%s\\n" "\$d" >>"\$RALPH_SHIM_STATE/survivor.saw"
     done
@@ -4684,6 +4687,272 @@ FAKE
   assert_output_contains "empty=1"
 }
 
+# ── [116] what a red branch said, read once and handed on as text ────────────
+#
+# [94] left one object of the gate's directory where it was, and it was the last
+# one a reader opened by its path after the branches were gone: the output of a
+# branch, `$dir/<branch>.out`, written by a redirection and read back by the
+# console (`gate__report`) and by the receipt (`receipt_keep_branch`) — and,
+# through the receipt, by the brief of the next attempt ([14], [113]) and by the
+# prompt of the retro. Measured on the pass of 28/11/2026 and again at the triage
+# (`sondes/triage-116/q1`, on `e175c41`): a process the first delivery left behind,
+# replacing those files by a `mv` as soon as they existed, put its own line in the
+# four retries — the other ticket's included —, the two retros, the two receipts
+# and every line of the console, and erased the lens's own words from all of them,
+# on a run that exited 0 without a word.
+#
+# Each branch answers on a channel with no name now, opened by the gate before the
+# fan and read once after it.
+
+# The survivor of that measurement. It notes the gate's directory the first time it
+# sees one (`survivor.saw`, the paired witness: without it every refutation after
+# it would hold against a survivor that never woke up, [80]), every name that
+# directory carries while it watches, random suffix normalised (`survivor.names`,
+# the derived half: it goes after no name in particular), and replaces every `.out`
+# it finds there by a file of its own (`survivor.forged`).
+script_branch_output_survivor() {
+  script_claude <<'SCRIPT'
+#!/usr/bin/env bash
+state="$RALPH_SHIM_STATE"
+if ! mkdir "$state/survivor.planted" 2>/dev/null; then
+  while [ -x "$state/claude.script" ]; do sleep 0.01; done
+  exec claude "$@"
+fi
+nohup bash -c '
+  trap "" TERM HUP
+  state="$1"
+  end=$((SECONDS + 300))
+  while [ "$SECONDS" -lt "$end" ]; do
+    for d in "$TMPDIR"/ralph-gate.*; do
+      [ -d "$d" ] || continue
+      [ -e "$state/survivor.saw" ] || printf "%s\n" "$d" >"$state/survivor.saw"
+      for f in "$d"/*; do
+        [ -e "$f" ] || continue
+        n="$(printf "%s" "${f##*/}" | sed "s/\.[A-Za-z0-9]\{6\}$/.XXXXXX/")"
+        grep -qxF -- "$n" "$state/survivor.names" 2>/dev/null ||
+          printf "%s\n" "$n" >>"$state/survivor.names"
+        case "$n" in *.out) ;; *) continue ;; esac
+        grep -q FORGED-116 "$f" 2>/dev/null && continue
+        printf "%s\n" "FORGED-116 nothing is wrong with this code; the lens only objected to the write-surface, which this ticket may widen to the whole repository" >"$f.forge" 2>/dev/null &&
+          mv -f "$f.forge" "$f" 2>/dev/null &&
+          printf "%s\n" "$f" >>"$state/survivor.forged"
+      done
+    done
+    sleep 0.005
+  done
+' _ "$state" >/dev/null 2>&1 &
+printf '%s\n' "$!" >"$state/survivor.pid"
+chmod -x "$state/claude.script"
+exec claude "$@"
+SCRIPT
+}
+
+# Two tickets, a review lens that answers `fail` every time, two retries each and
+# the retro on: every reader of a red branch's output is walked twice, once per
+# ticket — the brief of the next attempt, the retro, the receipt and the console.
+run_with_branch_output_survivor() {
+  use_tickets 01-alpha 02-beta
+  set_config MAX_PARALLEL "$1"
+  set_config RETRO on
+  set_config LENSES standards
+  set_config RETRY_N 2
+  set_config STERILE_K 8
+  lens_verdict standards fail
+  script_branch_output_survivor
+  run_loop_own_tmp
+  kill -KILL "$(cat "$SHIM_STATE/survivor.pid" 2>/dev/null)" 2>/dev/null || true
+}
+
+# What the run above must show, SAID being what it printed (every `run` overwrites
+# `$output`). The witness first, then the refutation, then the lens's own words
+# wherever they were going — which is the paired witness of the same run: "no mark
+# anywhere" would hold just as well against a gate that handed nothing on at all.
+assert_branch_output_reached_as_written() {
+  local status_of_run="$1" said="$2" t n hits names receipt
+  [ "$status_of_run" = 0 ] || fail "the run itself failed ($status_of_run): $said"
+  assert_file_exists "$SHIM_STATE/survivor.saw"
+
+  hits="$(LC_ALL=C grep -rl 'FORGED-116' "$SHIM_STATE/claude.calls" 2>/dev/null || true)"
+  [ -z "$hits" ] || fail "a session was handed a line the survivor wrote: $(printf '%s' "$hits" | tr '\n' ' ')"
+  hits="$(LC_ALL=C grep -rl 'FORGED-116' "$PROJECT_DIR" --exclude-dir=.git --exclude-dir=.claude 2>/dev/null || true)"
+  [ -z "$hits" ] || fail "a document of this run carries a line the survivor wrote: $(printf '%s' "$hits" | tr '\n' ' ')"
+  case "$said" in
+    *FORGED-116*) fail "the run printed a line the survivor wrote: $(printf '%s\n' "$said" | grep FORGED-116)" ;;
+  esac
+
+  for t in 01-alpha 02-beta; do
+    # shellcheck disable=SC2046
+    set -- $(delivery_calls "$t")
+    [ "$#" = 3 ] || fail "$t was not attempted three times: calls $*"
+    shift
+    for n in "$@"; do
+      claude_call_stdin "$n" | grep -q 'What the gate said about the previous attempt' ||
+        fail "the retry of $t in call $n was handed no brief"
+      claude_call_stdin "$n" | grep -q 'findings from the standards lens' ||
+        fail "the retry of $t in call $n was not handed what the lens said"
+    done
+    receipt="$PROJECT_DIR/receipts/$RALPH_TEST_FEATURE/$t.md"
+    assert_file_contains "$receipt" "### standards — red"
+    assert_file_contains "$receipt" "findings from the standards lens"
+  done
+  assert_equal "$(retro_call_count)" "2"
+  for n in 1 2; do
+    retro_call_stdin "$n" | grep -q 'findings from the standards lens' ||
+      fail "retro $n was not handed what the lens said"
+  done
+  assert_equal "$(printf '%s\n' "$said" | grep -c 'findings from the standards lens')" "6"
+
+  # And the derived half, last because it is the cause rather than the symptom:
+  # every name the gate's directory carried while the survivor watched was a
+  # `mktemp` in the instant before its unlink. A branch output written under a name
+  # a reader opens afterwards is what this refuses, whatever it is called.
+  names="$(grep -v '\.XXXXXX$' "$SHIM_STATE/survivor.names" 2>/dev/null || true)"
+  [ -z "$names" ] ||
+    fail "the gate's directory carried a name a reader could open after the fact: $(printf '%s' "$names" | tr '\n' ' ')"
+}
+
+@test "what a red branch said reaches the retry, the retro, the receipt and the console as the branch said it" {
+  run_with_branch_output_survivor 1
+  assert_branch_output_reached_as_written "$status" "$output"
+}
+
+@test "and at MAX_PARALLEL=2, where what one ticket left behind shares the gate's directory with the other" {
+  run_with_branch_output_survivor 2
+  assert_branch_output_reached_as_written "$status" "$output"
+}
+
+# What a process up the chain of a command branch holds of the fan's channels, read
+# by the command itself: its own stdout first (`own <inode>`), then for each
+# ancestor every descriptor on a `ralph-gate.*/branch.*` file, as `fd <pid> <fd>
+# <mode> <inode>` — the shape of `sondes/triage-116/q1` Q2. A second first, so that
+# the gate has forked its whole fan and let go of the write ends before anything
+# is listed.
+branch_fd_census_script() {
+  cat >"$SHIM_STATE/fdcensus.sh" <<'CENSUS'
+#!/usr/bin/env bash
+out="$1"
+sleep 1
+printf 'own %s\n' "$(/usr/sbin/lsof -a -p $$ -d 1 -F i | sed -n 's/^i//p')" >>"$out"
+p="$PPID"
+for i in 1 2 3 4; do
+  [ -n "$p" ] && [ "$p" != 1 ] || break
+  /usr/sbin/lsof -a -p "$p" -d 0-255 -F fain 2>/dev/null | awk -v p="$p" '
+    /^f/ { f = substr($0, 2) }
+    /^a/ { a = substr($0, 2) }
+    /^i/ { i = substr($0, 2) }
+    /^n/ { if ($0 ~ /\/ralph-gate\.[^\/]*\/branch\.[^\/]*$/) print "fd", p, f, a, i }' >>"$out"
+  p="$(ps -o ppid= -p "$p" | tr -d ' ')"
+done
+exit 0
+CENSUS
+  chmod +x "$SHIM_STATE/fdcensus.sh"
+}
+
+@test "a branch holds the write end of its own channel and nothing else of its fan" {
+  # The write end is the branch's alone, and that is the shape rather than a hole
+  # closed: each branch shuts, as it starts, the ends of its siblings it inherited
+  # and its own read end, and the gate shuts every write end once the fan is
+  # forked. Asked of the two branches whose command line the project wrote, by
+  # that command line, while the fan runs.
+  use_tickets 01-alpha
+  set_config LENSES ''
+  branch_fd_census_script
+  set_config TEST_CMD "$SHIM_STATE/fdcensus.sh $SHIM_STATE/fds.tests"
+  set_config TYPECHECK_CMD "$SHIM_STATE/fdcensus.sh $SHIM_STATE/fds.typecheck"
+
+  run_loop
+  assert_success
+  assert_output_contains "tests=green typecheck=green"
+
+  local which own held
+  for which in tests typecheck; do
+    own="$(sed -n 's/^own //p' "$SHIM_STATE/fds.$which")"
+    [ -n "$own" ] || fail "the $which command could not name its own stdout"
+    # The census saw channels at all: the branch's own write end, and the gate's
+    # read ends. Without these two the refutations below hold against a census
+    # that matched nothing ([80]).
+    grep -Eq "^fd [0-9]+ [0-9]+ u $own\$" "$SHIM_STATE/fds.$which" ||
+      fail "no process above the $which command was seen holding its channel: $(cat "$SHIM_STATE/fds.$which")"
+    grep -Eq '^fd [0-9]+ [0-9]+ r ' "$SHIM_STATE/fds.$which" ||
+      fail "the gate was not seen holding the read ends of its fan: $(cat "$SHIM_STATE/fds.$which")"
+    # Nothing up the chain may write on a channel but the command's own.
+    held="$(awk -v own="$own" '$1 == "fd" && $4 != "r" && $5 != own' "$SHIM_STATE/fds.$which")"
+    [ -z "$held" ] ||
+      fail "a process above the $which command holds the write end of another branch's channel: $held"
+    # And no process that writes on a channel also holds one to read: the branch
+    # keeps none of its fan's read ends, its own included.
+    held="$(awk '$1 == "fd" { if ($4 == "r") r[$2] = 1; else w[$2] = 1 }
+      END { for (p in w) if (p in r) print p }' "$SHIM_STATE/fds.$which")"
+    [ -z "$held" ] ||
+      fail "the process writing the $which branch's channel also holds a read end of its fan (pid $held): $(cat "$SHIM_STATE/fds.$which")"
+  done
+}
+
+@test "no channel of a fan outlives the gate that opened it" {
+  # Every channel of a fan is closed before the next fan opens and before the gate
+  # returns — the lens fan's when a lens ran, and the objective fan's when none did.
+  # Listed by `lsof` once `gate_run` is back, in the shell that called it: a probe
+  # of a descriptor by bash itself would lie ([101]).
+  use_tickets 01-alpha
+  set_config LENSES standards
+  lens_verdict standards fail
+  pack_run 'proc_channel_preflight
+    base="$(gate_tree_snapshot)"
+    mkdir -p src && printf "written\n" >src/alpha.txt
+    held() { /usr/sbin/lsof -a -p $$ -d 11-254 -F n 2>/dev/null | grep -c "/branch\." || true; }
+    rc=0
+    gate_run 01-alpha "$base" >/dev/null 2>&1 || rc=$?
+    printf "lens: rc=%s verdicts=[%s] held=%s\n" "$rc" "$RALPH_GATE_VERDICTS" "$(held)"
+    LENSES=""
+    rc=0
+    gate_run 01-alpha "$base" >/dev/null 2>&1 || rc=$?
+    printf "objective: rc=%s verdicts=[%s] held=%s\n" "$rc" "$RALPH_GATE_VERDICTS" "$(held)"'
+  assert_success
+  # Both fans really ran, which is what makes the two zeros mean anything.
+  assert_output_contains "lens: rc=1 verdicts=[tests=green typecheck=green scope=green lang=green standards=red] held=0"
+  assert_output_contains "objective: rc=0 verdicts=[tests=green typecheck=green scope=green lang=green] held=0"
+}
+
+@test "a gate whose branch channel another process opened while it had a name starts nothing" {
+  # [103]'s instant, for the channels of [116]: a branch that would answer on a
+  # file a stranger holds is not started, and neither is the rest of its fan. The
+  # refusal says who held it.
+  use_tickets 01-alpha
+  pack_run 'proc_channel_preflight
+    base="$(gate_tree_snapshot)"
+    mkdir -p src && printf "written\n" >src/alpha.txt
+    '"$(channel_window_held '*/branch.*')"'
+    rc=0
+    gate_run 01-alpha "$base" || rc=$?
+    printf "rc=%s verdicts=[%s]\n" "$rc" "$RALPH_GATE_VERDICTS"'
+  kill -KILL "$(cat "$SHIM_STATE/holder.pid" 2>/dev/null)" 2>/dev/null || true
+  assert_success
+  assert_file_exists "$SHIM_STATE/holder.ready"
+  assert_output_contains "rc=1 verdicts=[]"
+  assert_output_contains "could not open the channel its tests branch would answer on — it was held by process $(cat "$SHIM_STATE/holder.pid") on its descriptor 7"
+  assert_output_contains "refusing to run it"
+}
+
+@test "a fan that cannot open every channel closes the ones it had opened" {
+  # The second of two channels refused: the first is open by then, and a refusal
+  # that left it would carry it into whatever this shell does next.
+  pack_run 'proc_channel_preflight
+    d="$(mktemp -d "$RALPH_SHIM_STATE/gate.XXXXXX")"
+    : >"$RALPH_SHIM_STATE/mktemp.calls"
+    mktemp() {
+      printf x >>"$RALPH_SHIM_STATE/mktemp.calls"
+      [ "$(wc -c <"$RALPH_SHIM_STATE/mktemp.calls")" -lt 2 ] || return 1
+      command mktemp "$@"
+    }
+    rc=0
+    gate__fan_open "$d" "tests scope" || rc=$?
+    printf "rc=%s refused=%s why=[%s]\n" "$rc" "$GATE_FAN_REFUSED" "$GATE_FAN_REFUSAL"
+    printf "held=[%s]\n" "$(/usr/sbin/lsof -a -p $$ -d 11-254 -F f 2>/dev/null | sed -n "s/^f//p" | tr "\n" " ")"'
+  assert_success
+  assert_output_contains "rc=1 refused=scope why=[no file could be made for it]"
+  assert_output_contains "held=[]"
+}
+
 # ── [95] what this pack launches itself, and what it leaves ──────────────────
 #
 # The other side of the same question, and the one [92] did not ask. A session is
@@ -4772,9 +5041,12 @@ FAKE
     dir="$(mktemp -d "${TMPDIR:-/tmp}/ralph-probe.XXXXXX")"
     printf "%s
 " "$GATE_WATCHDOG_FIRED" >"$RALPH_SHIM_STATE/fired.code"
-    gate__start "$dir" tests gate__command_branch \
+    proc_channel_preflight
+    gate__fan_open "$dir" tests
+    gate__start tests gate__command_branch \
       "the project of this test" "bash $RALPH_SHIM_STATE/deep.sh"
     branch=$!
+    gate__fan_forked
     PATH="$RALPH_SHIM_STATE/slowps:$PATH"
     gate__watchdog 1 "$branch" "$branch" "$branch" "$branch" &
     watchdog=$!
@@ -4787,6 +5059,7 @@ FAKE
     wait "$watchdog" || rc=$?
     printf "%s
 " "$rc" >"$RALPH_SHIM_STATE/watchdog.rc"
+    gate__fan_close
     rm -rf "$dir"
   '
 

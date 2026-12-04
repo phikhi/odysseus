@@ -116,6 +116,32 @@ lenses_unknown() {
   return "$rc"
 }
 
+# Names LENSES carries more than once, one per line, each said once. Read by the
+# preflight, for the reason `lenses_unknown` is ([31]: refused, never corrected in
+# silence). A name twice is two branches of the gate answering under one name — two
+# verdicts, two sections of the receipt, notes signed alike — and, since [116], one
+# channel opened per mention: what keeps a fan of lenses to as many channels as
+# there are lenses to run is that a lens is named once.
+lenses_duplicated() {
+  local name seen=' ' said=' ' rc=1
+  for name in $(lenses_enabled); do
+    case "$seen" in
+      *" $name "*)
+        case "$said" in
+          *" $name "*) ;;
+          *)
+            printf '%s\n' "$name"
+            said="$said$name "
+            rc=0
+            ;;
+        esac
+        ;;
+      *) seen="$seen$name " ;;
+    esac
+  done
+  return "$rc"
+}
+
 lenses__is_runnable() {
   local name="$1"
   case "$name" in

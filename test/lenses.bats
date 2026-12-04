@@ -267,6 +267,22 @@ FAKE
   assert_equal "$(claude_call_count)" "0"
 }
 
+@test "a lens named twice in LENSES stops the run at the door, and is named" {
+  # Measured at the triage of [116]: `standards standards` passed the door, the gate
+  # started two branches under one name, said `standards=red standards=red` and
+  # quoted the same findings twice in the receipt. Refused like a name nothing can
+  # run, never quietly taken once ([31]) — and it is what keeps a fan of lenses to as
+  # many channels as there are lenses.
+  lens_ticket 01-plain 'src/plain.txt'
+  set_config LENSES "standards spec standards"
+
+  run_loop
+  assert_failure 2
+  assert_output_contains "LENSES names a lens more than once: standards — "
+  refute_output_contains "more than once: standards, spec"
+  assert_equal "$(claude_call_count)" "0"
+}
+
 @test "LENSES switched off is said out loud, on every iteration" {
   # A zone nothing guards gets named every time round ([24]). A project is free to
   # turn the judgement tier off — and then its gate is green on its own tests and

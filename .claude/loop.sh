@@ -619,7 +619,12 @@ loop__journal_tracker_findings() {
 # the script it reads; this paragraph is the one census of every number the pack
 # opens. So the write end is 10 and the read ends
 # 11 to 254, which bounds `MAX_PARALLEL` at 244: refused above that rather than
-# read as less ([31]). bash saves a descriptor it redirects
+# read as less ([31]). Those are the pilot's; an iteration closes all of them as it
+# starts, and inside it the same range carries the channels a gate's branches
+# answer on, opened before each fan and closed after it: two numbers a branch
+# counted down from 254 — 253 and 254 for the first, 251 and 252 for the next —, so
+# 245 to 254 for a fan of five lenses (`gate__fan_open`, [116]). Counted from the
+# top because the bottom of the range is where bash puts its copies. bash saves a descriptor it redirects
 # onto the lowest free number from 10 up, and none of that can be standing on one
 # of these when it is opened: `loop__start` is called bare from `loop_main`, itself
 # called bare, so no redirection of the pilot is pending at that instant.

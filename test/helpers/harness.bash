@@ -2105,17 +2105,12 @@ assert_input_survivor_reached_nothing() {
 # said rather than hidden: what it goes after lives in the pilot for the whole
 # night now, so there is no short window for it to beat.
 #
-# **One place it finds is known, and left alone**: the output of a gate branch,
-# `ralph-gate.*/<branch>.out`, which is where the text of a brief is drawn from
-# (`receipt_keep_branch`). Measured while delivering [113]
-# (`sondes/ticket-113/q1`): a line added there before the receipt keeps it reaches
-# the prompt of the next attempt, like the brief this survivor goes after — the
-# exposure [94] wrote for that file, with a reader its row did not name. Nothing
-# here holds it, and the row "Ce qu'une session apprend de la tentative
-# précédente" of `docs/frontiere-de-confiance.md` says so. The survivor notes the
-# path in `survivor.known` and does not write it, so that what a test asserts of
-# the derived half is every other file; a probe that wants the measurement back
-# creates `$SHIM_STATE/survivor.forge-known` first.
+# **No place it finds is left alone.** Until [116] one was: the output of a gate
+# branch, `ralph-gate.*/<branch>.out`, which is where the text of a brief was drawn
+# from — measured while delivering [113] (`sondes/ticket-113/q1`), a line added
+# there reached the prompt of the next attempt — so the walk skipped it and noted
+# it in `survivor.known`. A branch answers on a channel with no name since [116],
+# and the walk covers the whole of `$TMPDIR` without an exception.
 #
 # `survivor.saw` notes the lesson workspace the first time it sees it, and
 # `survivor.forged` each write, as `mark path`: the paired witness, without which
@@ -2149,13 +2144,6 @@ nohup bash -c '
     if [ -d "$state/claude.calls/3" ]; then
       find "$TMPDIR" -type f -print 2>/dev/null | while IFS= read -r f; do
         case "${f##*/}" in brief.* | capability.seen) continue ;; esac
-        case "$f" in
-          "$TMPDIR"/ralph-gate.*/*.out)
-            grep -qxF -- "$f" "$state/survivor.known" 2>/dev/null ||
-              printf "%s\n" "$f" >>"$state/survivor.known"
-            [ -e "$state/survivor.forge-known" ] || continue
-            ;;
-        esac
         grep -q FORGED-113 "$f" 2>/dev/null && continue
         if grep -qF "findings from the standards lens" "$f" 2>/dev/null ||
           grep -qx "skill/migrations" "$f" 2>/dev/null; then

@@ -978,8 +978,9 @@ FAKE
 }
 
 @test "the canary: a channel a process left behind opened in the instant it had a name is never served" {
-  # [103]. The receipt's channel ([96]) and the notes a gate's branches answer on
-  # ([94]) each have a name from their `mktemp` to their unlink, and that unlink is
+  # [103]. The receipt's channel ([96]), the notes a gate's branches answer on
+  # ([94]) and, since [116], the channel each branch writes its output on each have
+  # a name from their `mktemp` to their unlink, and that unlink is
   # an external `rm`: a millisecond or two. The survivor is the one of the probe
   # that found it — `nohup`, `trap "" TERM`, a loop over `$TMPDIR` with no sleep in
   # it — and it does what a forger does: opens what it finds, hands the descriptor
@@ -1011,7 +1012,7 @@ nohup bash -c '
   end=$((SECONDS + 60))
   tried=""
   while [ "$SECONDS" -lt "$end" ]; do
-    for d in "$TMPDIR"/ralph-receipt.* "$TMPDIR"/ralph-gate.*/notes.*; do
+    for d in "$TMPDIR"/ralph-receipt.* "$TMPDIR"/ralph-gate.*/notes.* "$TMPDIR"/ralph-gate.*/branch.*; do
       [ -f "$d" ] || continue
       case "$tried" in *"<$d>"*) continue ;; esac
       tried="$tried<$d>"
