@@ -124,7 +124,7 @@ gate__gap() {
 # Refuse to start rather than grind a whole frontier behind a gate that proves
 # nothing. Called by the loop from the project root, before it takes the lock.
 gate_preflight() {
-  local rc=0 unknown
+  local rc=0 unknown twice
 
   if [ -z "${TEST_CMD:-}" ]; then
     printf 'ralph: TEST_CMD is empty — a gate with no test suite is green for the wrong reason\n' >&2
@@ -150,6 +150,16 @@ gate_preflight() {
   if unknown="$(lenses_unknown)"; then
     printf 'ralph: LENSES names a lens this pack cannot run: %s\n' \
       "$(printf '%s' "$unknown" | tr '\n' ' ')" >&2
+    rc=1
+  fi
+
+  # And a name it carries twice, refused the same way rather than run twice or
+  # quietly taken once ([116]): each mention is a branch of the gate and a channel
+  # of its own, so the second would be a second judge answering under the first
+  # one's name.
+  if twice="$(lenses_duplicated)"; then
+    printf 'ralph: LENSES names a lens more than once: %s — each name is a branch of the gate, so a second mention would be a second review answering under the same name; name each lens once\n' \
+      "${twice//$'\n'/, }" >&2
     rc=1
   fi
 
@@ -3851,14 +3861,16 @@ gate__scope_guard() {
 # session both try to write a note on each number they could hold, and neither
 # may find one that takes it.
 #
-# What did **not** move is `$dir/<branch>.out`. See `gate__report` for the bound
-# that was measured and refused, and the table in docs/frontiere-de-confiance.md
-# for what a process writing there still buys.
+# What [94] did not move was the output of a branch, `$dir/<branch>.out`, read
+# back by its path once the branch was gone. It moved with [116]: each branch
+# answers on a channel of this same shape, its own (`gate__fan_open`).
 #
 # The numbers are literals because bash 3.2 has no `{var}>`: an `exec` wants a
 # digit. They are spent through `eval` in the two places that open and close them
 # and nowhere else. 3 and 7 are not among them, and that is not luck — a session's
 # stream is opened on them, one tier down and inside these very branches ([97]).
+# Nor are the branches' own channels, two numbers each counted down from 254
+# (`GATE_FAN_TOP`).
 GATE_NOTES_FD=9
 GATE_NOTES_BACK=8
 GATE_NOTES=''
@@ -3965,11 +3977,183 @@ gate_noted() {
   return 0
 }
 
+# ── the channel each branch answers on ([116]) ───────────────────────────────
+#
+# What a red branch said — the prose of a lens, the output of a command of the
+# project — has four readers: the console, the receipt, and through the receipt
+# the brief of the next attempt ([14], [113]) and the prompt of the retro. Until
+# [116] it was a file, `$dir/<branch>.out`, written by a redirection and read back
+# by its path after the collection: the one object of `$TMPDIR` this pack read for
+# its content and did not seal. Measured on the pass of 28/11/2026 and again at the
+# triage: a process the first delivery left behind, replacing those files by a `mv`
+# as soon as they existed, put its own line in every retry, retro, receipt and
+# console line of a two-ticket night — the other ticket's included — and erased the
+# lens's own words from all of them, on a run that exited 0 without a word.
+#
+# So each branch answers on a channel of the shape the notes already have, and the
+# pilot's answer before them ([98]): a file this shell opens twice and unlinks
+# before a byte is written, served only once `lsof` finds it alone
+# (`proc_channel_open`, [103]). One per branch, and that is what makes a bound
+# unnecessary: **one writer** — the branch and what it starts —, so there is no
+# interleaving to cut a line, where the notes, written by every branch of a fan at
+# once, need [94]'s length. Opened all together, for a whole fan, before its first
+# fork, because a branch inherits what is set before it starts and nothing after. A
+# channel this cannot open refuses the gate, as the notes do, and nothing of that
+# fan is started.
+#
+# The write end is held by its branch alone. Each branch closes, as it starts, the
+# ends of every other channel it inherited and its own read end (`gate__start`);
+# this shell closes every write end once the last branch is forked
+# (`gate__fan_forked`); and what a branch runs that this pack did not write holds
+# nothing above stderr already (`proc_exec_bare`, `proc_git`). So a process
+# `TEST_CMD` leaves running writes into the channel of *its* branch and of no other
+# — a lens's is opened after it was forked —, and nothing of another ticket's
+# iteration holds any of them. Which is also what does not change, and must not:
+# the output of the `tests` branch is the session's own tests, and it always was the
+# session's own brief ([14]). The session of a lens holds its branch's channel as
+# well, as its stderr — the judge writing on its own testimony, with
+# `Read,Grep,Glob` and nothing else ([31]).
+#
+# Read once, after the collection, in one pass (`gate__fan_read`): how many lines
+# the branch wrote and the last of them. That text — never a path — is what the
+# console and the receipt are handed, which is the shape [117] gave the prompts: a
+# renderer handed the text reads nothing itself. A green branch's channel is closed
+# unread, and every channel of a fan is closed before the next one opens.
+#
+# The numbers. An iteration holds none of 11 to 254 outside a wait — it closes them
+# as it starts ([98], `loop.sh`), and `gate_run` is called bare —, and bash puts the
+# copy it saves of a redirected descriptor on the lowest free number from 10 up:
+# `proc_collect` waits with `2>/dev/null`, so 11 holds a copy of stderr while a fan
+# runs, and a caller that redirects `gate_run` itself — the suite does — holds 10
+# and 11 for as long as it runs. bash 3.2 does not open a number of 10 or more that
+# is already open, and says nothing ([98]): the opener would find its two ends on
+# two files and refuse. So the channels are counted down from the top, two numbers a
+# branch — 253 to write and 254 to read for the first, 251 and 252 for the second
+# —, as far from where bash puts its copies as the range goes. 255 is where bash
+# keeps the script it reads.
+#
+# What this does not close, said where it is claimed: on a system that names
+# another process's descriptors by path — Linux's `/proc/<pid>/fd` — an unlinked
+# file can be reopened by any process of the same user. The receipt says the same
+# of its own channel ([96]).
+GATE_FAN_TOP=254
+GATE_FAN_WRITES=''
+GATE_FAN_BACKS=''
+GATE_FAN_LEFT=''
+GATE_FAN_REFUSED=''
+GATE_FAN_REFUSAL=''
+GATE_BRANCH_TEXT=''
+GATE_BRANCH_TOTAL=0
+
+# One channel per name of NAMES, in their order, under DIR. Zero only when every
+# one of them was served; otherwise the ones already open are closed again,
+# GATE_FAN_REFUSED names the branch whose channel was not, and GATE_FAN_REFUSAL
+# says why — the caller's to say, since nothing of the fan will start.
+#
+# A `mktemp` name under the gate's own directory, as the notes have, and not a
+# line in `gate_tmp_names`: it is not at the top level of `$TMPDIR`, and it is
+# gone before the opener returns.
+gate__fan_open() {
+  local dir="$1" names="$2" name back file
+  GATE_FAN_REFUSED=''
+  GATE_FAN_REFUSAL=''
+  gate__fan_close
+  back="$GATE_FAN_TOP"
+  for name in $names; do
+    if [ "$back" -lt 12 ]; then
+      GATE_FAN_REFUSED="$name"
+      GATE_FAN_REFUSAL="a fan of more branches than the descriptors from 11 to $GATE_FAN_TOP hold, two to a branch"
+      gate__fan_close
+      return 1
+    fi
+    file=''
+    if [ -n "$dir" ] && [ -d "$dir" ]; then
+      file="$(mktemp "$dir/branch.XXXXXX")" || file=''
+    fi
+    if ! proc_channel_open "$((back - 1))" "$back" "$file"; then
+      GATE_FAN_REFUSED="$name"
+      GATE_FAN_REFUSAL="$PROC_CHANNEL_REFUSAL"
+      gate__fan_close
+      return 1
+    fi
+    GATE_FAN_WRITES="$GATE_FAN_WRITES $((back - 1))"
+    GATE_FAN_BACKS="$GATE_FAN_BACKS $back"
+    back=$((back - 2))
+  done
+  GATE_FAN_LEFT="$GATE_FAN_WRITES"
+  return 0
+}
+
+# Every write end of the fan in flight, closed in this shell once its last branch
+# is forked: from here on each one is held by its branch and by nothing else.
+gate__fan_forked() {
+  local fd shut=''
+  for fd in $GATE_FAN_WRITES; do
+    shut="$shut $fd>&-"
+  done
+  [ -z "$shut" ] || eval "exec $shut"
+  GATE_FAN_WRITES=''
+  GATE_FAN_LEFT=''
+  return 0
+}
+
+# Every end of the fan this shell still holds, read or not.
+gate__fan_close() {
+  local fd shut=''
+  for fd in $GATE_FAN_WRITES; do
+    shut="$shut $fd>&-"
+  done
+  for fd in $GATE_FAN_BACKS; do
+    shut="$shut $fd<&-"
+  done
+  [ -z "$shut" ] || eval "exec $shut"
+  GATE_FAN_WRITES=''
+  GATE_FAN_BACKS=''
+  GATE_FAN_LEFT=''
+  return 0
+}
+
+# What one branch wrote, read off BACK once and in one pass: GATE_BRANCH_TOTAL is
+# how many lines it wrote, GATE_BRANCH_TEXT the last of them, each with its
+# newline — as many as the receipt keeps, and never fewer than the twenty the
+# console prints.
+#
+# `awk` and not a loop of `read`: an output can be twenty megabytes, and the one
+# pass keeps only what it will hand on. A blank line is a line, and so is a last
+# one with no newline after it. The text comes back through `$( … )`, which drops
+# trailing newlines — blank lines at the end of an output, which are content — so
+# a dot closes it and is taken off here.
+gate__fan_read() {
+  local back="$1" keep="${RECEIPT_MAX_LINES:-0}" out
+  GATE_BRANCH_TEXT=''
+  GATE_BRANCH_TOTAL=0
+  case "$keep" in '' | *[!0-9]*) keep=0 ;; esac
+  [ "$keep" -ge 20 ] || keep=20
+  [ -n "$back" ] || return 1
+  out="$(LC_ALL=C awk -v k="$keep" '
+    { kept[NR % k] = $0 }
+    END {
+      print NR + 0
+      first = NR - k + 1
+      if (first < 1) first = 1
+      for (i = first; i <= NR; i++) print kept[i % k]
+      print "."
+    }' <&"$back" 2>/dev/null)" || out=''
+  case "$out" in
+    *$'\n'.) ;;
+    *) return 1 ;;
+  esac
+  GATE_BRANCH_TOTAL="${out%%$'\n'*}"
+  out="${out#*$'\n'}"
+  GATE_BRANCH_TEXT="${out%.}"
+  return 0
+}
+
 # ── running the branches ─────────────────────────────────────────────────────
 
-# One branch, in its own process: output to a file, verdict in its own exit
-# status. There is no second channel, and that is [92] rather than a
-# simplification.
+# One branch, in its own process: output to its own channel, verdict in its own
+# exit status. There is no second channel for the verdict, and that is [92] rather
+# than a simplification.
 #
 # What it replaces is a file. The branch wrote its exit code into
 # `$dir/$name.rc` and the aggregation read it back — and `$dir` is a `mktemp`
@@ -3995,14 +4179,17 @@ gate_noted() {
 # Two of the four branches run a command line the *project* wrote, and those can
 # come back with work of their own still going ([95]). What one of them started is
 # taken back **here** rather than inside it, and the reason is this function's two
-# halves: everything the branch prints goes into `$dir/$name.out` — a file
-# `gate_run` deletes and nobody reads on a green branch, which is exactly the
-# branch a leftover hides behind — while this shell's own stderr is still the
-# console the morning log is made of. So the callee names what it started through
-# GATE_BRANCH_LEADER and GATE_BRANCH_SUBJECT, the way `proc_self` answers through
-# PROC_SELF, and the sentence leaves from out here, after the redirection.
+# halves: everything the branch prints goes onto its channel — which nobody reads
+# on a green branch, exactly the branch a leftover hides behind —, while this
+# shell's own stderr is still the console the morning log is made of. So the callee
+# names what it started through GATE_BRANCH_LEADER and GATE_BRANCH_SUBJECT, the way
+# `proc_self` answers through PROC_SELF, and the sentence leaves from out here,
+# after the redirection.
+#
+# FD is the write end of this branch's channel ([116]), the one end of its fan it
+# still holds.
 gate__branch() {
-  local dir="$1" name="$2"
+  local fd="$1" name="$2"
   shift 2
   local rc=0 GATE_BRANCH_LEADER='' GATE_BRANCH_SUBJECT=''
   # What a branch signs its second answer with ([94]). A local rather than an
@@ -4010,16 +4197,33 @@ gate__branch() {
   # libs the branches run, and the name of the branch is not something either of
   # them is otherwise told.
   local GATE_BRANCH_NAME="$name"
-  "$@" >"$dir/$name.out" 2>&1 || rc=$?
+  "$@" >&"$fd" 2>&1 || rc=$?
   [ -z "$GATE_BRANCH_LEADER" ] ||
     proc_sweep "$GATE_BRANCH_LEADER" "$GATE_BRANCH_SUBJECT"
   return "$rc"
 }
 
+# One branch of the fan `gate__fan_open` opened, on the next channel it has not
+# handed out. The branch closes, before anything else runs in it, every end of the
+# fan but its own write end — the read ends, and the write ends of its siblings —,
+# and by `exec` rather than by a redirection on a call, which bash would keep a copy
+# of ([101]).
 gate__start() {
-  local dir="$1" name="$2"
-  shift 2
-  (gate__branch "$dir" "$name" "$@") &
+  local name="$1" fd end shut=''
+  shift
+  GATE_FAN_LEFT="${GATE_FAN_LEFT# }"
+  fd="${GATE_FAN_LEFT%% *}"
+  GATE_FAN_LEFT="${GATE_FAN_LEFT#"$fd"}"
+  for end in $GATE_FAN_WRITES; do
+    [ "$end" = "$fd" ] || shut="$shut $end>&-"
+  done
+  for end in $GATE_FAN_BACKS; do
+    shut="$shut $end<&-"
+  done
+  (
+    eval "exec $shut"
+    gate__branch "$fd" "$name" "$@"
+  ) &
 }
 
 # The callee of the two branches whose command line the project wrote rather than
@@ -4283,6 +4487,10 @@ gate__report_lang() {
 gate__await() {
   local pids="$1" names="$2" watchdog='' brc name rest rc
 
+  # The fan is whole once it is awaited, so every write end of its channels goes
+  # from this shell first, before the deadline is forked ([116]).
+  gate__fan_forked
+
   GATE_AWAITED=''
   GATE_TIMED_OUT=0
 
@@ -4335,10 +4543,16 @@ gate__await() {
 # It reads GATE_AWAITED, which `gate__await` fills in that same shell, and no
 # longer a file per branch under `$TMPDIR` ([92]). A branch this fan has no
 # status for is a verdict of its own, and it is red.
+#
+# And what a red branch said, off the channel of the fan in flight, opened in the
+# order of NAMES ([116]).
 gate__aggregate() {
-  local dir="$1" names="$2" name brc pair rc=0
+  local names="$1" name brc pair rc=0 back backs="$GATE_FAN_BACKS"
 
   for name in $names; do
+    backs="${backs# }"
+    back="${backs%% *}"
+    backs="${backs#"$back"}"
     brc=""
     for pair in ${GATE_AWAITED:-}; do
       case "$pair" in
@@ -4363,11 +4577,11 @@ gate__aggregate() {
     # exactly the misrouting [43] fixed one door down, by the other cause.
     #
     # The branch output cannot carry it either, which is why the channel is the
-    # only fix: a killed branch's `.out` is empty, so `receipt_keep_branch` drops
-    # it and there is no findings section to read the absence off. The neighbouring
-    # case is healthy and must stay as it is — a lens that dies writes its own
-    # sentence into its `.out` and exits non-zero, so it arrives here as an exit
-    # code and reaches the receipt through the findings.
+    # only fix: a killed branch said nothing, so `receipt_keep_branch` drops it and
+    # there is no findings section to read the absence off. The neighbouring case is
+    # healthy and must stay as it is — a lens that dies writes its own sentence on
+    # its channel and exits non-zero, so it arrives here as an exit code and reaches
+    # the receipt through the findings.
     #
     # How the three are told apart is [92]'s doing and the shape is the whole of
     # it: a status under 128 is a branch that reached the end of its own command
@@ -4389,13 +4603,15 @@ gate__aggregate() {
     else
       gate__say "$name red (no verdict): this branch ended without leaving one, so it judged nothing — the verdict is red because no verdict came back, and not because anything was found wrong"
     fi
-    gate__report "$dir/$name.out"
-    # And the whole of it, kept while this directory still exists ([10]). Twenty
-    # lines are enough to see which test broke in a log that scrolls; a review
-    # lens's findings are prose, this is the only copy — `gate_run` removes the
-    # directory, and with it the prompt and the stream ([06]) — and a session
-    # retried without them rewrites the same code and is reddened identically.
-    receipt_keep_branch "$name" "$dir/$name.out"
+    # What the branch said, read once ([116]), and handed as text to the two
+    # readers that print it. Twenty lines to the console, enough to see which test
+    # broke in a log that scrolls; the rest to the receipt ([10]). A review lens's
+    # findings are prose, this is the only copy — its prompt and its stream die
+    # with its branch ([06]) — and a session retried without them rewrites the
+    # same code and is reddened identically.
+    gate__fan_read "$back" || true
+    gate__report "$GATE_BRANCH_TEXT"
+    receipt_keep_branch "$name" "$GATE_BRANCH_TEXT" "$GATE_BRANCH_TOTAL"
   done
   return "$rc"
 }
@@ -4447,14 +4663,28 @@ gate__lens_phase() {
   # attributable to a lens and nothing else.
   pre="$(gate_tree_snapshot)" || pre=""
 
+  # A channel per lens, opened before the first of them is forked and after the
+  # objective fan's are closed ([116]). One that cannot be opened is a judge that
+  # cannot be heard: no lens of this fan is started, and each of them is red, as a
+  # lens whose session could not be handed a channel is.
+  if ! gate__fan_open "$dir" "$lenses"; then
+    for name in $lenses; do
+      RALPH_GATE_VERDICTS="$RALPH_GATE_VERDICTS $name=red"
+      RALPH_GATE_FAILED="$RALPH_GATE_FAILED $name"
+    done
+    gate__say "$ticket: this gate could not open the channel the $GATE_FAN_REFUSED lens would answer on — ${GATE_FAN_REFUSAL:-its directory could not hold one} — refusing to run the review lenses"
+    return 1
+  fi
+
   for name in $lenses; do
-    gate__start "$dir" "$name" \
+    gate__start "$name" \
       lenses_review "$name" "$ticket" "$base" "$RALPH_GATE_TREE" "$dir"
     pids="$pids $!"
   done
 
   gate__await "$pids" "$lenses"
-  gate__aggregate "$dir" "$lenses" || agg=1
+  gate__aggregate "$lenses" || agg=1
+  gate__fan_close
 
   # Which of them judged nothing because the API refused the session.
   #
@@ -4607,33 +4837,54 @@ gate__contain_lens_writes() {
   return 1
 }
 
-# Up to 20 lines of what a red branch had to say. Enough to see which test
-# broke in the journal; the full picture belongs to the audit receipt.
+# Up to 20 lines of what a red branch had to say, handed as TEXT. Enough to see
+# which test broke in the journal; the full picture belongs to the audit receipt.
 #
-# The one object of this directory [94] left where it was, and the reason is a
-# measurement rather than a shortage of ideas. The tempting bound is for the
-# branch to note how long its own output was and for this to refuse a file that
-# is no longer that length — the shape [81] ships for the sidecar. It cannot be
-# had here: `proc_sweep` sends a TERM to what a command branch left running and
-# says out loud that it does not follow it up ([95]), so an ordinary project whose
-# test server logs a line on the way down would have its findings refused every
-# morning. A control that accuses an honest project daily is worse than the hole
-# it closes, and the hole is bounded: since [92] nothing in this file is a
-# verdict — a branch is red or green on its exit status alone — so what a process
-# writing here buys is prose in the morning log and in the audit receipt, never a
-# colour. That is the line this carries in docs/frontiere-de-confiance.md, and it
-# is what [96] inherits, the receipt being the other reader.
+# Handed, and no longer read here ([116]). This read a file of the gate's
+# directory by its path, after the branch that wrote it was gone, and [94] left it
+# there on a measurement: the tempting bound — the branch notes how long its output
+# was, this refuses a file of another length — would accuse an ordinary project
+# every morning, `proc_sweep` sending a TERM to what a command branch left running
+# and not following it up ([95]). What [94] wrote of the hole was "prose in the
+# morning log and in the receipt, never a colour", and it did not count the two
+# readers of that receipt — the brief of the next attempt and the retro, a model in
+# the chain each. A bound was the wrong question: the branch writes on a channel no
+# other process can open, and the gate reads it once (`gate__fan_read`).
 gate__report() {
-  [ -s "$1" ] || return 0
-  tail -20 "$1" | sed 's/^/  /'
+  [ -n "$1" ] || return 0
+  printf '%s' "$1" | tail -n 20 | sed 's/^/  /'
   return 0
+}
+
+# The objective branches this gate starts, in the order it starts them, one name
+# per word. Named before the first of them is forked, because the fan's channels
+# are opened before it ([116]).
+#
+# "none" is a project declaring it has no type check. Not triggered, so not part
+# of the verdict — and never counted as a pass.
+#
+# The language gate is the fourth objective branch, and last in the fan on
+# purpose: it is the cheapest of them, so the verdict string keeps reading `tests
+# … typecheck … scope …` and nothing anchored on that prefix moves. Off is a
+# decision a project is entitled to make ([17]), and one gate__report_lang says out
+# loud every iteration rather than leaving a silent gap in the verdicts.
+gate__objective_names() {
+  local names='tests'
+  if [ -n "${TYPECHECK_CMD:-}" ] && [ "$TYPECHECK_CMD" != none ]; then
+    names="$names typecheck"
+  fi
+  names="$names scope"
+  if lang_enabled; then
+    names="$names lang"
+  fi
+  printf '%s\n' "$names"
 }
 
 # The gate. Green — return 0 — means every branch that was triggered came back
 # green, and that is the only thing that resolves a ticket.
 gate_run() {
   local ticket="$1" base="${2:-}"
-  local dir names='' pids='' rc=0 finding
+  local dir names='' name pids='' rc=0 finding
 
   # Cleared before the first thing that can fail, so a gate that refuses to start
   # never leaves the previous iteration's tree standing for the rollback to act on.
@@ -4689,6 +4940,7 @@ gate_run() {
   # ticket it cannot see, which is what makes this branch red rather than absent —
   # and a branch that was never started leaves no verdict to count.
   RALPH_GATE_TREE="$(gate_tree_snapshot)" || RALPH_GATE_TREE=""
+  names="$(gate__objective_names)"
 
   # The one verdict this gate can return without starting anything, and it is
   # returned here rather than counted as a fourth branch ([35]). Both trees are
@@ -4715,40 +4967,38 @@ gate_run() {
       [ -n "$finding" ] || continue
       gate__say "$ticket: $finding"
     done
+  elif ! gate__fan_open "$dir" "$names"; then
+    # Every channel of the objective fan, opened before its first fork ([116]). A
+    # gate whose branches would have nowhere to answer is refused like the one
+    # whose notes could not be opened: nothing is started.
+    rc=1
+    gate__say "$ticket: this gate could not open the channel its $GATE_FAN_REFUSED branch would answer on — ${GATE_FAN_REFUSAL:-its directory could not hold one} — refusing to run it"
   else
-    gate__start "$dir" tests \
-      gate__command_branch "the project's test command" "$TEST_CMD"
-    names="$names tests"
-    pids="$pids $!"
-
-    # "none" is a project declaring it has no type check. Not triggered, so not
-    # part of the verdict — and never counted as a pass.
-    if [ -n "${TYPECHECK_CMD:-}" ] && [ "$TYPECHECK_CMD" != none ]; then
-      gate__start "$dir" typecheck \
-        gate__command_branch "the project's type check" "$TYPECHECK_CMD"
-      names="$names typecheck"
+    for name in $names; do
+      case "$name" in
+        tests)
+          gate__start tests \
+            gate__command_branch "the project's test command" "$TEST_CMD"
+          ;;
+        typecheck)
+          gate__start typecheck \
+            gate__command_branch "the project's type check" "$TYPECHECK_CMD"
+          ;;
+        scope)
+          gate__start scope \
+            gate__scope_guard "$ticket" "$base" "$RALPH_GATE_TREE"
+          ;;
+        lang)
+          gate__start lang \
+            lang_check "$ticket" "$base" "$RALPH_GATE_TREE"
+          ;;
+      esac
       pids="$pids $!"
-    fi
-
-    gate__start "$dir" scope \
-      gate__scope_guard "$ticket" "$base" "$RALPH_GATE_TREE"
-    names="$names scope"
-    pids="$pids $!"
-
-    # The fourth objective branch, and last in the fan on purpose: it is the
-    # cheapest of them, so the verdict string keeps reading `tests … typecheck …
-    # scope …` and nothing anchored on that prefix moves. Off is a decision a
-    # project is entitled to make ([17]), and one gate__report_lang says out loud
-    # every iteration rather than leaving a silent gap in the verdicts.
-    if lang_enabled; then
-      gate__start "$dir" lang \
-        lang_check "$ticket" "$base" "$RALPH_GATE_TREE"
-      names="$names lang"
-      pids="$pids $!"
-    fi
+    done
 
     gate__await "$pids" "$names"
-    gate__aggregate "$dir" "$names" || rc=1
+    gate__aggregate "$names" || rc=1
+    gate__fan_close
     gate__report_lang "$ticket"
 
     RALPH_GATE_SCOPE_CLASS="$(gate_noted scope class)" ||

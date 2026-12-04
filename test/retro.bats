@@ -387,7 +387,7 @@ retro_on() {
   pack_run "retro_open
     proc_channel_preflight
     receipt_open
-    receipt_keep_branch standards '$RALPH_TEST_DIR/branch.out'
+    receipt_keep_branch standards \"\$(cat '$RALPH_TEST_DIR/branch.out')\"
     retro_keep_brief 01-alpha
     receipt_close
     retro_brief_land 01-alpha retry:1/2 \"\$RALPH_RETRO_BRIEF\"
@@ -427,7 +427,7 @@ retro_on() {
   pack_run "retro_open
     proc_channel_preflight
     receipt_open
-    receipt_keep_branch standards '$RALPH_TEST_DIR/branch.out'
+    receipt_keep_branch standards \"\$(cat '$RALPH_TEST_DIR/branch.out')\"
     retro_keep_brief 01-alpha
     receipt_close
     case \"\$RALPH_RETRO_BRIEF\" in

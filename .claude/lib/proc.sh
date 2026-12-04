@@ -198,7 +198,7 @@ proc_group_members() {
 #
 # Which mattered for more than tidiness, and the measurement is the ticket: what
 # one of those commands leaves runs *while the gate that launched it runs*, with
-# `$TMPDIR` in front of it. A process left by `TEST_CMD` sees `tests.out
+# `$TMPDIR` in front of it. A process left by `TEST_CMD` saw `tests.out
 # scope.out typecheck.out lang.out` in the gate's own directory, and it was enough
 # on its own — with no hostile session anywhere — to play the whole of [92]'s
 # scenario back.
@@ -228,8 +228,8 @@ proc_group_members() {
 # into the loop for its reporting channel, and the one line this prints belongs in
 # the morning log beside the iteration it came from. From a gate branch that is
 # also the only channel out: `proc_group_fork` redirects the command and nothing
-# else, so this leaves on the branch's own stderr instead of landing in
-# `$dir/<name>.out` — a file `gate_run` deletes and nobody reads on a green branch.
+# else, so this leaves on the branch's own stderr instead of landing on the
+# branch's channel ([116]) — which nobody reads on a green branch.
 proc_sweep() {
   local leader="$1" subject="$2" left pid n=0
   left="$(proc_group_members "$leader" | tr '\n' ' ')"

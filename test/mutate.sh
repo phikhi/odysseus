@@ -410,7 +410,7 @@ mutation "04 the threshold is hard-coded" "$SESSION" \
 # ── [05] the objective gate ──────────────────────────────────────────────────
 
 mutation "05 the gate branches run in sequence" "$GATE" \
-  's/  \(gate__branch "\$dir" "\$name" "\$\@"\) &/  (gate__branch "\$dir" "\$name" "\$\@") \& wait \$!/' \
+  's/    gate__branch "\$fd" "\$name" "\$\@"\n  \) &/    gate__branch "\$fd" "\$name" "\$\@"\n  ) \& wait \$!/' \
   test/gate.bats "concurrently"
 
 mutation "05 a branch with no verdict counts green" "$GATE" \
@@ -1608,7 +1608,7 @@ mutation "06 the first verdict in the stream decides, not the last" "$LENSES_LIB
   test/lenses.bats "last one in the stream"
 
 mutation "06 a red lens does not redden the gate" "$GATE" \
-  's/  gate__aggregate "\$dir" "\$lenses" \|\| agg=1/  gate__aggregate "\$dir" "\$lenses" || true/' \
+  's/  gate__aggregate "\$lenses" \|\| agg=1/  gate__aggregate "\$lenses" || true/' \
   test/lenses.bats "red lens makes the gate red"
 
 # ── the lens cannot write, prevention half
@@ -1931,7 +1931,7 @@ mutation "36 a run beside this one is counted as a leak" "$GATE" \
 # into the prompt and the test that must notice is a refutation.
 
 mutation "17 no branch of the gate looks at the language" "$GATE" \
-  's/    if lang_enabled; then\n      gate__start "\$dir" lang \\\n        lang_check "\$ticket" "\$base" "\$RALPH_GATE_TREE"\n      names="\$names lang"\n      pids="\$pids \$!"\n    fi\n\n//' \
+  's/  if lang_enabled; then\n    names="\$names lang"\n  fi\n//' \
   test/lang.bats "another language than LANG_ARTIFACT is red"
 
 mutation "17 the share of the expected language is not compared" "$LANGLIB" \
@@ -2758,18 +2758,20 @@ mutation "10 an escalation ends the ticket without a document" "$LOOP" \
 # shrinks it back to what already scrolled past on stdout, which is the version
 # that looks like it works.
 mutation "10 a red branch's output dies with the gate" "$GATE" \
-  's/^    receipt_keep_branch "\$name" "\$dir\/\$name.out"\n//m' \
+  's/^    receipt_keep_branch "\$name" "\$GATE_BRANCH_TEXT" "\$GATE_BRANCH_TOTAL"\n//m' \
   test/receipt.bats "survive the gate"
 
 # Re-aimed by [96]: the branch's output is read into records rather than into a
-# file of its own, so the `tail` moved inside a heredoc substitution.
-mutation "10 the receipt keeps only what already scrolled past" "$RECEIPT" \
-  's/  while IFS= read -r line \|\| \[ -n "\$line" \]; do\n    if \[ "\$skip" -gt 0 \]; then\n/  skip=\$((total - 20))\n  while IFS= read -r line || [ -n "\$line" ]; do\n    if [ "\$skip" -gt 0 ]; then\n/' \
+# file of its own, so the `tail` moved inside a heredoc substitution. Re-aimed by
+# [116]: the gate reads a branch once, as many lines as the receipt keeps, and
+# that read is where "only what scrolled past" would now be decided.
+mutation "10 the receipt keeps only what already scrolled past" "$GATE" \
+  's/  local back="\$1" keep="\$\{RECEIPT_MAX_LINES:-0\}" out/  local back="\$1" keep=20 out/' \
   test/receipt.bats "outlives the gate that collected it"
 
 # Re-aimed by [96]: same guarantee, one indent level up.
 mutation "10 a truncated branch is quoted as if it were whole" "$RECEIPT" \
-  's/^  if \[ "\$total" -gt "\$RECEIPT_MAX_LINES" \]; then$/  if false; then/m' \
+  's/^  if \[ "\$total" -gt "\$kept" \]; then$/  if false; then/m' \
   test/receipt.bats "counted rather than silently cut"
 
 # The zones nothing judged, said out loud during the night and kept only here.
@@ -4056,7 +4058,7 @@ mutation "92 a branch's verdict is read back off a file again" "$GATE" \
 # And the other end of it: a branch that does not answer with its own status has
 # nothing to put in GATE_AWAITED, whoever reads it.
 mutation "92 a branch does not answer with its own exit status" "$GATE" \
-  's/  "\$\@" >"\$dir\/\$name.out" 2>&1 \|\| rc=\$\?/  "\$@" >"\$dir\/\$name.out" 2>\&1 || rc=0/' \
+  's/  "\$\@" >&"\$fd" 2>&1 \|\| rc=\$\?/  "\$@" >\&"\$fd" 2>\&1 || rc=0/' \
   test/gate.bats "with nothing left behind"
 
 # The deadline's half. Losing this answer does not lose the red — a killed branch
@@ -4120,11 +4122,11 @@ mutation "95 what the project's test command left running is nobody's business" 
   test/gate.bats "test command left running is taken back"
 
 mutation "95 the gate's test branch forks a shell of its own again" "$GATE" \
-  's/    gate__start "\$dir" tests \\\n      gate__command_branch "the project.s test command" "\$TEST_CMD"/    gate__start "\$dir" tests bash -c "\$TEST_CMD"/' \
+  's/          gate__start tests \\\n            gate__command_branch "the project.s test command" "\$TEST_CMD"/          gate__start tests bash -c "\$TEST_CMD"/' \
   test/gate.bats "has a home that owns it"
 
 mutation "95 the type check forks a shell of its own again" "$GATE" \
-  's/      gate__start "\$dir" typecheck \\\n        gate__command_branch "the project.s type check" "\$TYPECHECK_CMD"/      gate__start "\$dir" typecheck bash -c "\$TYPECHECK_CMD"/' \
+  's/          gate__start typecheck \\\n            gate__command_branch "the project.s type check" "\$TYPECHECK_CMD"/          gate__start typecheck bash -c "\$TYPECHECK_CMD"/' \
   test/gate.bats "has a home that owns it"
 
 mutation "95 what the project's run command left running is nobody's business" "$PLAYTHROUGH" \
@@ -7229,7 +7231,7 @@ mutation "101 the document claims more than was closed" "$RECEIPT" \
   test/receipt.bats "says where it was assembled"
 
 mutation "96 the document keeps the claim and drops the reservation" "$RECEIPT" \
-  's/^  printf .One source above is not of that kind.*\n//m' \
+  's/^  printf .One source above is written by what it quotes.*\n//m' \
   test/receipt.bats "says where it was assembled"
 
 # ── [102] the hooks git runs for this pack ───────────────────────────────────
@@ -7984,7 +7986,7 @@ mutation "108 the lexer marks no heredoc" "test/gate.bats" \
 # The branch quoted from the end, read from the file itself now: the lines it
 # passes over are the ones the count says it dropped.
 mutation "108 a red branch is quoted from its beginning" "$RECEIPT" \
-  's/    skip=\$\(\(total - RECEIPT_MAX_LINES\)\)\n/    skip=0\n/' \
+  's/    i=\$\(\(kept - RECEIPT_MAX_LINES\)\)\n/    i=0\n/' \
   test/receipt.bats "counted rather than silently cut"
 
 # ── [109] a pin destroyed, and the frontier put back all the same ─────────────
@@ -8688,6 +8690,71 @@ mutation "117 a retro's text is not compared with the pin" "$RETRO" \
 mutation "117 a retro's prompt reads the tracker again" "$RETRO" \
   's/    \x27## The ticket\x27 \\\n    \x27\x27 \\\n    "\$text" \\\n/    \x27## The ticket\x27 \\\n    \x27\x27 \\\n    "\$(tracker_read_ticket "\$ticket")" \\\n/' \
   test/retro.bats "a retro's prompt carries the ticket it is handed"
+
+# ── [116] what a red branch said, on a channel of its own, read once ─────────
+#
+# The output of a branch was a file of the gate's directory, read back by its path
+# after the collection by the console and the receipt — and through the receipt by
+# the next attempt's brief and the retro. Each branch answers on a channel of its
+# own now, opened before the fan, held by the branch alone, read once and handed on
+# as text. The first entry is the hole itself, put back: the branch writes a name
+# again and the gate reads that name, and the run with a survivor that replaces it
+# must notice. The rest are the shape, one property each.
+mutation "116 a branch writes its output under a name the gate reads back" "$GATE" \
+  's/  "\$\@" >&"\$fd" 2>&1 \|\| rc=\$\?/  "\$@" >"\$dir\/\$name.out" 2>\&1 || rc=\$?/; s/    \}\x27 <&"\$back" 2>\/dev\/null\)" \|\| out=\x27\x27/    }\x27 <"\$dir\/\$name.out" 2>\/dev\/null)" || out=\x27\x27/' \
+  test/gate.bats "as the branch said it"
+
+mutation "116 the console reads the branch again instead of being handed its text" "$GATE" \
+  's/    gate__report "\$GATE_BRANCH_TEXT"\n/    gate__fan_read "\$back" || true\n    gate__report "\$GATE_BRANCH_TEXT"\n/' \
+  test/receipt.bats "outlives the gate that collected it"
+
+mutation "116 the receipt reads the branch again instead of being handed its text" "$GATE" \
+  's/    receipt_keep_branch "\$name" "\$GATE_BRANCH_TEXT" "\$GATE_BRANCH_TOTAL"\n/    gate__fan_read "\$back" || true\n    receipt_keep_branch "\$name" "\$GATE_BRANCH_TEXT" "\$GATE_BRANCH_TOTAL"\n/' \
+  test/receipt.bats "outlives the gate that collected it"
+
+mutation "116 a branch keeps the ends of its siblings' channels and its own read end" "$GATE" \
+  's/    eval "exec \$shut"\n//' \
+  test/gate.bats "write end of its own channel"
+
+mutation "116 the gate keeps the write ends of the fan it forked" "$GATE" \
+  's/  gate__fan_forked\n//' \
+  test/gate.bats "write end of its own channel"
+
+mutation "116 the objective fan's channels outlive it" "$GATE" \
+  's/    gate__fan_close\n    gate__report_lang "\$ticket"\n/    gate__report_lang "\$ticket"\n/' \
+  test/gate.bats "outlives the gate that opened it"
+
+mutation "116 the lens fan's channels outlive the gate" "$GATE" \
+  's/  gate__aggregate "\$lenses" \|\| agg=1\n  gate__fan_close\n/  gate__aggregate "\$lenses" || agg=1\n/' \
+  test/gate.bats "outlives the gate that opened it"
+
+mutation "116 a fan refused halfway keeps the channels it had opened" "$GATE" \
+  's/      GATE_FAN_REFUSAL="\$PROC_CHANNEL_REFUSAL"\n      gate__fan_close\n/      GATE_FAN_REFUSAL="\$PROC_CHANNEL_REFUSAL"\n/' \
+  test/gate.bats "closes the ones it had opened"
+
+mutation "116 a gate whose branch channel was refused runs its fan anyway" "$GATE" \
+  's/  elif ! gate__fan_open "\$dir" "\$names"; then/  elif ! { gate__fan_open "\$dir" "\$names" || true; }; then/' \
+  test/gate.bats "branch channel another process"
+
+mutation "116 the console prints what the receipt keeps rather than twenty" "$GATE" \
+  's/  \[ "\$keep" -ge 20 \] \|\| keep=20\n//' \
+  test/receipt.bats "counted rather than silently cut"
+
+mutation "116 a lens named twice passes the door" "$GATE" \
+  's/  if twice="\$\(lenses_duplicated\)"; then/  if false; then/' \
+  test/lenses.bats "named twice"
+
+mutation "116 the receipt drops a blank line of a branch" "$RECEIPT" \
+  's/    lines\[n\]="\$line"\n/    [ -n "\$line" ] || continue\n    lines[n]="\$line"\n/' \
+  test/receipt.bats "kept line for line"
+
+mutation "116 the receipt drops a last line with no newline" "$RECEIPT" \
+  's/  while IFS= read -r line \|\| \[ -n "\$line" \]; do\n    lines\[n\]/  while IFS= read -r line; do\n    lines[n]/' \
+  test/receipt.bats "kept line for line"
+
+mutation "116 the receipt counts what it was handed rather than what the branch wrote" "$RECEIPT" \
+  's/  case "\$total" in \x27\x27 \| \*\[!0-9\]\*\) total="\$n" ;; esac/  total="\$n"/' \
+  test/receipt.bats "kept line for line"
 
 # ── the canary ───────────────────────────────────────────────────────────────
 
