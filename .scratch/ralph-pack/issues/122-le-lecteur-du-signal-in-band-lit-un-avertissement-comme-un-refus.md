@@ -39,3 +39,9 @@
   - `allowed_warning` = autorisé ? Le sens prudent de `budget_refused` (« *anything that is not allowed* ») devient alors une liste : `allowed`, `allowed_warning`, et le reste refusé.
   - Un avertissement doit-il ralentir le run ? `RALPH_BUDGET_HEADROOM` de [13] existe pour ça, mais il ne lit que l'endpoint.
   - L'ordre par rapport à [119] : la livraison de [119] laisse ce lecteur tel quel.
+
+- **Ce que [119] laisse à ce ticket** (livraison du 08/12/2026).
+  - **Ce lecteur est inchangé**, comme le tri le prévoyait. Le faux in-band (`script_refused_session`, `lens_refused`, `claude_rate_limit`) écrit toujours `blocked`.
+  - **L'endpoint, lui, est lu dans sa forme réelle** : `utilization` en pourcentage, `resets_at` ISO, et une garde par modèle sur les lignes `weekly_scoped` de `limits[]`. Avec un jeton, un refus in-band qui force la relecture tombe donc sur une réponse lisible, et c'est elle qui décide. Le cas sans jeton (la config livrée) reste celui que ce ticket décrit.
+  - **`scheduler__ceilings` connaît désormais `weekly_scoped`** (604800 s), le nom de fenêtre que `budget_check` pose quand une ligne par modèle bloque. Mais aucun `rateLimitType` in-band ne s'appelle ainsi. **Quel `rateLimitType` le flux émet-il au mur d'une limite par modèle (Fable) ?** `seven_day_opus` ? `seven_day_sonnet` ? autre chose ? La capture du tri doit le chercher : si c'est un nom absent de la table, le run s'arrête sans successeur.
+  - **Le faux de l'endpoint a une source** : `test/fixtures/usage-endpoint.json` et `usage_payload` (harnais), tenus clé pour clé par « *the fake speaks the shape the endpoint answered* ». Le faux in-band de ce ticket devrait être tenu de la même façon par sa propre capture.
