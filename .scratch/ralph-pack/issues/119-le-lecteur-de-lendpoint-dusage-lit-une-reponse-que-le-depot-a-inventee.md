@@ -1,21 +1,81 @@
 # 119 — Le lecteur de l'endpoint d'usage lit une réponse que le dépôt a inventée
 
-**What to build:** Que `budget_check` lise la réponse **réelle** de `GET /api/oauth/usage`. Aujourd'hui `budget__window` et `budget__epoch` lisent la forme du faux de la suite (`budget_payload`) : `utilization` en fraction, `resets_at` en epoch ou en ISO terminé par `Z`, `seven_day_opus` toujours rempli. La vraie réponse, mesurée le 08/12/2026, a une autre forme.
-- `utilization` est un **pourcentage arrondi à l'entier** (`4.0`, avec `utilization_precise` à `3.5`). Une fenêtre à `1.0` est lue **100 %**.
-- `resets_at` vaut `2026-12-08T18:00:00.221755+00:00` (microsecondes, `+00:00`) : **illisible**, la remise sort vide.
-- `seven_day_opus` vaut `null`. Une limite hebdomadaire par modèle vit dans `limits[]` (`weekly_scoped`, modèle « Fable »).
+**What to build:** Que `budget_check` lise la réponse **réelle** de `GET /api/oauth/usage`, telle que l'endpoint la renvoie au 08/12/2026 et telle que le client `claude` 2.1.336 la décrit. Et que le test opt-in qui la confronte à l'endpoint tourne vraiment ([120], absorbé ici). Aujourd'hui `budget__window` et `budget__epoch` lisent la forme du faux de la suite (`budget_payload`) : `utilization` en fraction, `resets_at` en epoch ou en ISO terminé par `Z`, `seven_day_opus` toujours rempli. Mesuré au tri (`../sondes/triage-119/` Q1) sur la réponse de 13:28 UTC : `seven_day` vaut `1.0` pour 0,6 % réel, il est lu 100 %, et un run lancé avec un jeton s'arrête au premier contrôle, sans successeur (la remise est illisible).
 
 **Blocked by:** None
 
-**Write-surface:** à fixer au tri. Pressentie : `.claude/lib/budget.sh`, `.claude/lib/scheduler.sh`, `.claude/ralph.config.sh.example`, `test/budget.bats`, `test/scheduler.bats`, `test/smoke.bats`, `test/mutate.sh`, `docs/frontiere-de-confiance.md`
+**Write-surface:** `.claude/lib/budget.sh`, `.claude/lib/scheduler.sh`, `.claude/ralph.config.sh.example`, `test/budget.bats`, `test/scheduler.bats`, `test/smoke.bats`, `test/helpers/harness.bash`, `test/fixtures/` (une capture réduite, si le faux en dérive), `test/mutate.sh`, `docs/frontiere-de-confiance.md`, `.scratch/ralph-pack/issues/120-le-test-opt-in-de-lendpoint-reel-saute-toujours.md` ; `init.sh` et `README.md` seulement si la commande opt-in change de forme
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 
-- [ ] À écrire au tri. Ce que la mesure exige déjà :
-  - une réponse de la forme réelle (extrait dans `../sondes/validation-reelle/README.md` §2) à `utilization` `1.0` ne bloque pas le run ;
-  - à `95.0` sur `five_hour`, le run met en pause jusqu'à l'instant de `resets_at` au lieu de s'arrêter ;
-  - à `80.0` sur `seven_day`, le successeur de [09] est armé à cette remise ;
-  - et le faux de la suite répond dans cette forme-là, pas dans celle qu'il a aujourd'hui.
+Trié le 08/12/2026 (dernier commentaire). Décisions de Philippe : lire **`utilization` en pourcentage** ; la garde « opus » devient une **garde par modèle** lue dans `limits[]` ; **[120] est fusionné ici** ; la trouvaille in-band va à **[122]**. Les mesures citées viennent de `../sondes/triage-119/` (README, Q1–Q5, `reponse-reduite.json`).
+
+- [ ] **Le pourcentage.** `budget__window` lit `utilization` comme un pourcentage, toujours.
+  - **La règle disparaît.** Plus de `u <= 1 ? fraction : pourcentage`. Lus désormais : `0.0 → 0`, `1.0 → 1`, `4.0 → 4`, `95.0 → 95`, `100.0 → 100`.
+  - **`utilization_precise` n'est pas lu**, et le commentaire dit pourquoi : le client le réserve à l'affichage, parce qu'« *a blocked account can read just under 100 here* » (Q2).
+  - **Au-dessus de 100, la fenêtre bloque.** Le chiffre est lu tel quel, sans borne haute, donc il passe tout seuil.
+    - Aujourd'hui, `u > 100` est refusé. La fenêtre devient « non surveillée », et le run part si une autre fenêtre a été lue : il passe exactement au mur.
+    - Le client documente des valeurs au-delà du plafond (Q2, point 4).
+    - C'est une décision du tri, dans le sens prudent ; Philippe peut la contester.
+  - **Reste illisible, et n'est jamais lu zéro** : `null`, une valeur négative, non numérique ou absente, une fenêtre absente. Inchangé.
+  - **Les seuils ne bougent pas.** `THRESH_5H` et `THRESH_WEEK` restent des fractions, avec leur preflight. Seule la lecture de l'endpoint change.
+- [ ] **L'instant.** `budget__epoch` lit les formes réelles de `resets_at` : `2026-12-08T18:00:00.308349+00:00`, `2026-12-08T18:00:00+00:00` et `2026-12-08T20:00:00+02:00` rendent toutes `1796752800`.
+  - **Les formes d'aujourd'hui gardent leur sens** : `…Z`, `….221755Z`, un epoch entier.
+  - **`null` et ce qui n'est pas un instant** rendent un code non nul, sans deviner.
+  - **Mesuré (Q3)** : `date -j -f '…%S%z'` lit `+0000` et refuse `+00:00`. Il suffit de retirer les fractions, puis le `:` du décalage, et de passer `Z` en `+0000`. BSD d'abord, GNU (`date -d`) ensuite, comme aujourd'hui.
+  - **Le signal in-band** (`resetsAt` en epoch) passe par la même fonction : inchangé.
+- [ ] **La garde par modèle remplace la garde opus.** `seven_day_opus` n'est plus lu, et `budget__spends_opus` disparaît ou se généralise.
+  - **La sélection.** Une ligne de `limits[]` est une limite par modèle quand son `kind` vaut `weekly_scoped` et qu'elle porte un `scope.model.display_name` texte. Le classement se fait sur `kind`, jamais sur un libellé ni sur `group` : c'est la règle du client (Q2, points 2–3).
+  - **Ce qui concerne ce run.** La ligne compte quand son nom, en minuscules, figure dans `MODEL` en minuscules : `fable` et `claude-fable-5-1` dépensent « Fable », `sonnet` non.
+  - **La lecture.** `percent` suit la règle du pourcentage ci-dessus, `resets_at` celle de l'instant. Le seuil est `THRESH_WEEK`.
+  - **Une ligne qui bloque prend le chemin hebdomadaire de `loop.sh`**, qui traite déjà toute fenêtre autre que `five_hour` ainsi : arrêt `6`, successeur [09] armé à sa remise.
+    - Le livreur choisit le nom de la fenêtre (par exemple `weekly_scoped`). Ce nom doit entrer dans `scheduler__ceilings` à 604800 s : la table refuse un nom qu'elle ne connaît pas, et le successeur ne serait pas armé.
+    - La ligne `seven_day_opus` de la table reste, parce que le signal in-band peut encore la nommer (Q2, point 4, c'est [122]).
+  - **Une ligne qui concerne ce run mais reste illisible** est « non surveillée » et se dit une fois, comme une fenêtre absente aujourd'hui. Un `MODEL` qui ne nomme aucune ligne ne dit rien, comme la garde opus face à une nuit haiku.
+  - **Le lecteur de `limits[]`, sans jq.** Les lignes portent un objet imbriqué (`scope.model`), donc l'extraction `[^}]*` de `budget__window` ne suffit pas.
+    - `forge_json` peut être réutilisé : c'est un appel public d'un lib voisin, permis par `layering.bats`. Il lit la vraie réponse, mais il refuse **tout le document** sur un `\u` au-dessus d'ASCII (Q5). Or la réponse complète porte de la prose du serveur (`spend.disclaimer`), et cette prose ne doit pas pouvoir éteindre la surveillance. Le livreur borne la lecture, ou la mesure, ou écrit un lecteur limité à `limits`.
+    - Le commentaire de tête de `budget__window` (« *deliberately tolerant about two things* ») est réécrit dans le même mouvement.
+  - **Ce que la garde ne voit pas**, à dire dans le tableau : elle lit un **nom**, pas un modèle résolu. Un alias qui désigne Fable sans le nommer lui échappe, et seul le signal in-band le rattrape, après une session.
+  - **Le `.example`** : ses commentaires sur opus (l. 23-25, 167-168) sont réécrits.
+- [ ] **Le faux parle la forme réelle.**
+  - **La forme.** `utilization` en pourcentage avec `utilization_precise` ; `resets_at` en ISO `….ffffff+00:00`, dérivé de l'epoch que le test veut ; `seven_day_opus` et `seven_day_sonnet` à `null` ; `limits[]` avec ses trois lignes, cohérentes avec les fenêtres.
+  - **Les faux concernés** : `budget_payload` (`budget.bats`) ; les helpers `sched_weekly_wall` et `sched_all_clear` (`scheduler.bats`) ; les corps écrits à la main dans ces deux fichiers.
+  - **La source de la forme** : la capture `../sondes/triage-119/reponse-reduite.json`, en fixture sous `test/fixtures/` ou citée en commentaire, jamais réinventée. Aucune donnée de compte n'est versionnée (`extra_usage`, `spend`, `seven_day_breakdown`).
+  - **`smoke.bats:486` et `budget.bats:862`** relisent un corps pour tester le shim ou `-q` ([105]), pas le lecteur. À juger : les migrer, ou dire en commentaire pourquoi non.
+  - **Les assertions qui gravaient la forme inventée sont réécrites** : `0.42 → 42`, « *the percent form has a test of its own* », `420 → refused`.
+- [ ] **Mesuré par des runs entiers** (`run_loop`, pas seulement `pack_run`), avec un corps de la forme réelle :
+  - `seven_day` à `1.0` (`utilization_precise` `0.6`) : le run livre son ticket, sans arrêt ni pause ;
+  - `five_hour` à `95.0`, avec un `resets_at` ISO `+00:00` quelques secondes plus loin : le run se met en pause jusqu'à cet instant, reprend et livre. Ce cas couvre la pause de [08] et l'arrêt « *not an instant this run can wait for* » ;
+  - `seven_day` à `80.0` : arrêt `6`, et successeur armé **à cette remise**. Dans `scheduler.bats`, l'instant passé à `at` est comparé à celui de `resets_at` ;
+  - une fenêtre au-dessus de 100, l'autre basse : le run ne part pas ;
+  - `MODEL=fable`, ligne Fable à `99` : arrêt `6`, le log nomme la fenêtre par modèle, successeur armé à sa remise. Le jumeau `MODEL=sonnet`, sur le même corps, livre ;
+  - **le rouge sur `main` est mesuré** (`20140ff`) pour chaque cas avant la réparation, avec le témoin du même run.
+- [ ] **[120] : le test opt-in tourne** (absorbé). La commande que l'en-tête du test documente, `RALPH_REAL_USAGE=1 USAGE_TOKEN_CMD='…' bash test/run.sh test/budget.bats -f "real usage endpoint"`, atteint l'endpoint au lieu de sauter.
+  - **La commande de jeton survit à `harness__clear_env`.** Le mécanisme est au choix du livreur : la saisir dans `harness_setup` avant le désarmement, sous un nom du harnais, ou un nom opt-in à part (`RALPH_REAL_USAGE_TOKEN_CMD`).
+    - Le désarmement des clés du `.example` reste : il est correct.
+    - Si la forme documentée change, l'en-tête du test, l'en-tête de `budget.sh`, `init.sh`, `README.md` et le tableau disent la nouvelle.
+    - Le recensement de `smoke.bats` (l. 146-152, « *`RALPH_REAL_USAGE`* » seul nom hors recensement) est revu si un nom apparaît dans la source du pack.
+  - **La phrase de saut dit la vraie cause.** Opt-in donné sans jeton : elle le dit, sans accuser l'opérateur à tort.
+  - **L'assertion lit la forme réelle.**
+    - `five_hour` et `seven_day` doivent avoir **un pourcentage ET une remise** non vides. Aujourd'hui seule l'absence de `UNREADABLE` est assertée, et `"6 "` (remise vide) passerait (Q4).
+    - Chaque ligne `weekly_scoped` présente doit être lisible.
+    - `seven_day_opus` n'est plus exigé.
+  - **Lancé dans la session de livraison**, contre l'endpoint réel, avec la commande du trousseau validée par Philippe le 08/12. Le jeton n'est jamais imprimé : on vérifie seulement son préfixe `sk-ant-oat01-`. La sortie est consignée ici : c'est la preuve « run réel » de la livraison.
+  - **[120] passe à `resolved`** avec le merge de ce ticket.
+- [ ] **Le tableau et les en-têtes.** La ligne « *Le run s'arrête avant de cramer l'abonnement* » de `docs/frontiere-de-confiance.md` (l. 56 ; les lignes y font plusieurs Ko, les lire avec `cut`/`fold`) et le paragraphe « *What is verified and what is merely built* » de `budget.sh` sont réécrits.
+  - **L'endpoint n'est plus « une hypothèse tant qu'un humain n'a pas lancé ce test ».** Il est mesuré par un test qui tourne, à une date, sur une version de `claude`.
+  - **Ce qui ne se mesure pas est dit** : le client tient lui-même la forme pour expérimentale, et la garde par modèle lit un nom.
+  - **Le statut in-band** `allowed_warning`, lu comme un refus, est renvoyé à [122], pas fermé ici.
+- [ ] **DoD.**
+  - **Une entrée de `test/mutate.sh` par garantie**, avec le test qui doit rougir :
+    - la règle « ≤ 1 = fraction » remise → le run à `1.0` ;
+    - fractions ou décalage non retirés dans `budget__epoch` → la pause et le successeur ;
+    - « au-dessus de 100 » à nouveau refusé → le run au-dessus de 100 ;
+    - la garde par modèle qui ignore `MODEL`, dans les deux sens → les jumeaux fable et sonnet ;
+    - le classement sur un libellé au lieu de `kind`, si le lecteur le permet.
+  - **Les deux entrées « *08 the opus limit …* »** (l. 2167-2173) sont réécrites sur la nouvelle garde, ou retirées avec leur mesure.
+  - **Aujourd'hui, aucune entrée ne couvre les règles du lecteur** : `grep budget__window test/mutate.sh` ne trouve qu'un commentaire (l. 5921). Le test opt-in ne se mute pas hors ligne, et c'est à dire.
+  - **`bash test/run.sh` et `bash test/mutate.sh` verts.** Baseline au tri : 1239/0/6 skips · 1355/0.
 
 ## Comments
 
@@ -40,3 +100,36 @@
   - Le test opt-in exige `seven_day_opus` lisible : à réécrire avec ce ticket, ou avec [120].
 
 - **Lien avec [120]** : tant que le test opt-in saute toujours, rien dans la suite ne peut confirmer ce ticket contre l'endpoint réel. Pas de `Blocked by:`, l'ordre est à fixer au tri.
+
+- **Trié le 08/12/2026** (branche `tri-119`, `main` à `20140ff`, `claude` 2.1.336). Mesures : `../sondes/triage-119/README.md`.
+  - **Mesuré en plus de l'unité 1.**
+    - **Q1, `budget_check` entier sur la réponse de 13:28 UTC.** `seven_day` vaut `1.0` (précis : `0.6`), il est lu 100 % : `blocked`, remise vide, pour `MODEL` sonnet, opus comme fable. Un run lancé à cette minute avec un jeton s'arrête au premier contrôle.
+    - **Q2, le binaire décrit son propre schéma.** `utilization` = « *Percentage of the window used, 0-100* », et le client décide sur lui, pas sur `utilization_precise`. Les limites par modèle viennent de `limits[]`, `kind === "weekly_scoped"`, nom du modèle comparé en minuscules. Côté in-band, `utilization` est une fraction qui dépasse 1 au-delà du plafond, et `status` ∈ {`allowed`, `allowed_warning`, `rejected`}.
+    - **Q3, les instants.** BSD lit `%z` sans deux-points.
+    - **Q4, [120] date de la naissance du test** ([08], `ddc9e32`). C'est le seul opt-in qui lit une clé désarmée. Et son assertion passerait sur une remise vide.
+    - **Q5, `forge_json` lit la vraie réponse**, mais refuse tout le document sur un `\u` au-dessus d'ASCII.
+  - **Décisions de Philippe** (les quatre options recommandées) :
+    - **le chiffre** : `utilization`, en pourcentage seul ; écarté : `utilization_precise` (le client le réserve à l'affichage), et tout lire dans `limits[]` (il faudrait renommer les fenêtres que le scheduler et le signal in-band partagent) ;
+    - **la garde** : une garde par modèle sur les lignes `weekly_scoped` ; écartés : la retirer (une nuit `MODEL=fable` au plafond tournerait à vide jusqu'à `STERILE_K`), et bloquer sur toute ligne `weekly_scoped` (une nuit sonnet s'arrêterait sur le plafond Fable, ce que la garde opus évitait) ;
+    - **[120] fusionné dans ce ticket** ; écartés : [120] d'abord, et [119] prouvé par une sonde hors harnais puis [120] ;
+    - **la trouvaille in-band** dans un ticket à part, [122] `needs-triage`, plutôt qu'ici.
+  - **Décision du tri, contestable** : au-dessus de 100, la fenêtre bloque (voir l'AC du pourcentage).
+  - **Ce que la livraison doit savoir.**
+    - **À lire** : ce ticket en entier, `../sondes/triage-119/README.md`, puis `../sondes/validation-reelle/README.md` §2.
+    - **Le code** :
+      - `budget.sh` : en-tête, `budget__window`, `budget__epoch`, `budget_check`, `budget__spends_opus` ;
+      - `scheduler.sh` : `scheduler__ceilings`, `scheduler_deadline` ;
+      - `loop.sh` l. 2756-2790, en lecture seule ;
+      - `test/budget.bats` : `budget_payload` l. 41, les tests unitaires l. 108-142, les jumeaux opus l. 277-301, le test réel l. 989 ;
+      - `test/scheduler.bats` : l. 61-77 ;
+      - `harness.bash` : `harness__clear_env` l. 151, `usage_respond` l. 1790 ;
+      - `smoke.bats` : l. 146-152 et 486.
+    - **Mesurer le rouge sur `main` avant d'écrire chaque test.**
+    - **Le corps tient sur une ligne**, et `budget__window` fait `tr -d ' \t\n'`, ce qui retire aussi les espaces **dans** les chaînes. Pour un `display_name` de plusieurs mots, le comparer à `MODEL` sans ses espaces, ou ne pas passer par là.
+    - **`forge_json` rend `null` comme une valeur vide**, comme une chaîne vide.
+    - **Le test réel n'a besoin que de `curl`**, pas du binaire `claude`. Le jeton n'est jamais imprimé.
+    - **C'est une livraison** : elle compte, et les passes passent à 4/5.
+  - **Contraintes écrites ailleurs.**
+    - **[120]** : en-tête « absorbé par [119] ». Il ne se livre pas seul, et la livraison de ce ticket-ci le passe à `resolved`.
+    - **[122]** : le lecteur du statut in-band, ouvert `needs-triage` avec ce que ce tri a mesuré.
+  - **Pour l'unité 2** du plan de validation réelle, rappel : vérifier que ce ticket est livré avant de lancer le run réel.
