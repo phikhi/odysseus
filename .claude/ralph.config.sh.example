@@ -21,8 +21,9 @@
 FEATURE="${FEATURE:-}"
 
 # Model used by delivery sessions. Alias (sonnet/opus/haiku) or full model id.
-# `sonnet` is the default: delivery burns many sessions and opus draws from a
-# separate, smaller weekly bucket (seven_day_opus).
+# `sonnet` is the default: delivery burns many sessions, and a model with a
+# weekly limit of its own (on 08/12/2026, "Fable", drawn from a share of the
+# weekly allowance) runs into it first.
 MODEL="${MODEL:-sonnet}"
 
 # ── Objective checks — FORCED CONFIRMATION ───────────────────────────────────
@@ -151,7 +152,8 @@ SESSION_KILL_GRACE="${SESSION_KILL_GRACE:-30}"
 # typo would read as off.
 BUDGET_CHECK="${BUDGET_CHECK:-on}"
 
-# Utilization ratios (0..1) at or above which the loop stops spawning.
+# Fractions (0..1) of a window at or above which the loop stops spawning. The
+# usage endpoint answers a percent: 0.80 is 80 of it.
 # Asymmetric on purpose: the 5h window refills soon, so burn it; the weekly
 # cap does not, so keep headroom for the human.
 #
@@ -164,8 +166,12 @@ BUDGET_CHECK="${BUDGET_CHECK:-on}"
 THRESH_5H="${THRESH_5H:-0.95}"
 THRESH_WEEK="${THRESH_WEEK:-0.80}"
 
-# The weekly opus limit is only watched when MODEL names an opus: gating a haiku
-# night on a limit it does not spend would be a refusal nobody could act on.
+# A model's own weekly limit (a `weekly_scoped` row of the endpoint's `limits[]`)
+# is held to THRESH_WEEK, and only when its name, lower-cased, is in MODEL:
+# `claude-fable-5-1` spends "Fable", `sonnet` does not. Gating a sonnet night on a
+# limit it does not spend would be a refusal nobody could act on. It is a name and
+# not a resolved model: an alias that means a model without naming it is not
+# seen here, and only the in-band signal stops that run, after a session.
 
 # User-Agent sent to GET /api/oauth/usage. MUST look like claude-code/<version>
 # or the endpoint answers persistent 429s. Refresh with `claude --version`.

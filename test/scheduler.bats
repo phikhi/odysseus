@@ -57,12 +57,12 @@ sched_at_stamp() {
   return 1
 }
 
-# A usage payload whose weekly window is over the shipped threshold (0.80).
+# A usage payload whose weekly window is at the shipped threshold (80%), in the
+# endpoint's shape ([119]): the reset an ISO instant with microseconds and
+# `+00:00`, which until then was not one this pack could read — a real weekly
+# wall armed nothing.
 sched_weekly_wall() {
-  local reset="$1"
-  printf '{"five_hour":{"utilization":0.10,"resets_at":%s},' "$(sched_soon 3600)"
-  printf '"seven_day":{"utilization":0.85,"resets_at":%s},' "$reset"
-  printf '"seven_day_opus":{"utilization":0.01,"resets_at":%s}}\n' "$reset"
+  usage_payload 10.0 "$(sched_soon 3600)" 80.0 "$1"
 }
 
 # And one with room in every window, for a run that has to reach its second
@@ -70,9 +70,7 @@ sched_weekly_wall() {
 sched_all_clear() {
   local reset
   reset="$(sched_soon 3600)"
-  printf '{"five_hour":{"utilization":0.10,"resets_at":%s},' "$reset"
-  printf '"seven_day":{"utilization":0.05,"resets_at":%s},' "$reset"
-  printf '"seven_day_opus":{"utilization":0.01,"resets_at":%s}}\n' "$reset"
+  usage_payload 10.0 "$reset" 5.0 "$reset"
 }
 
 # The command line the successor would run, out of what the shim recorded.
@@ -209,6 +207,7 @@ systemd-run"
 
   run_loop
   assert_failure 6
+  assert_output_contains "seven_day is at 80% of the subscription"
   assert_output_contains "armed a one-shot successor with at"
   assert_equal "$(at_call_count)" "1"
 
@@ -217,6 +216,28 @@ systemd-run"
     fail "the successor was not queued at the reset: $calls"
   assert_ticket_status 01-alpha ready-for-agent
   assert_file_contains "$FEATURE_DIR/run.log" "successor-armed"
+}
+
+@test "a per-model weekly wall arms its successor at that row's reset, not at the week's" {
+  # The row of `limits[]` that stops a Fable night ([119]) is priced as a weekly
+  # window — that is what its kind says — and it resets on an instant of its own.
+  # Armed at `seven_day`'s, the successor would wake a day early into the same
+  # wall; a name the ceilings did not know would arm nothing at all.
+  use_tickets 01-alpha
+  set_config MODEL fable
+  week="$(((($(date +%s) + 100000) / 60) * 60 + 30))"
+  reset="$(((($(date +%s) + 200000) / 60) * 60 + 30))"
+  usage_respond "$(usage_payload 10.0 "$(sched_soon 3600)" 5.0 "$week" 99.0 "$reset")"
+
+  run_loop
+  assert_failure 6
+  assert_output_contains "weekly_scoped (Fable) is at 99% of the subscription"
+  assert_output_contains "armed a one-shot successor with at"
+  assert_equal "$(at_call_count)" "1"
+
+  calls="$(at_calls)"
+  printf '%s' "$calls" | grep -q "argv: -t $(sched_at_stamp "$reset")" ||
+    fail "the successor was not queued at the row's reset: $calls"
 }
 
 @test "the deadline is never a computed week: a reset further out than its window is refused" {
@@ -264,7 +285,7 @@ systemd-run"
   # nothing can parse. Same exit 6, nothing armed.
   use_tickets 01-alpha
   set_config BUDGET_MAX_PAUSE 3
-  usage_respond '{"five_hour":{"utilization":0.99,"resets_at":"not an instant"},"seven_day":{"utilization":0.05,"resets_at":0}}'
+  usage_respond "$(usage_payload 99.0 "not an instant" 5.0 0)"
 
   run_loop
   assert_failure 6

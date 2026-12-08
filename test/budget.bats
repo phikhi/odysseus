@@ -30,20 +30,16 @@ teardown() {
   harness_teardown
 }
 
-# An instant, N seconds from now, as an epoch — which is one of the two shapes
-# the endpoint is allowed to answer in.
+# An instant, N seconds from now, as an epoch. `usage_payload` writes it the way
+# the endpoint does, as an ISO instant; the in-band event writes the epoch itself.
 budget_soon() {
   printf '%s\n' "$(($(date +%s) + ${1:-2}))"
 }
 
-# A usage payload. Utilisations are ratios here because that is what the shipped
-# thresholds are compared against; the percent form has a test of its own.
-budget_payload() {
-  local five="$1" five_reset="$2" week="${3:-0.05}" week_reset="${4:-$2}"
-  local opus="${5:-0.01}"
-  printf '{"five_hour":{"utilization":%s,"resets_at":%s},' "$five" "$five_reset"
-  printf '"seven_day":{"utilization":%s,"resets_at":%s},' "$week" "$week_reset"
-  printf '"seven_day_opus":{"utilization":%s,"resets_at":%s}}\n' "$opus" "$week_reset"
+# The answer the endpoint gave on 08/12/2026 at 13:28 UTC, as it came: `seven_day`
+# at `1.0` with `utilization_precise` at `0.6`, and every reset in the past by now.
+budget_capture() {
+  cat "$RALPH_FIXTURES/usage-endpoint.json"
 }
 
 # A session the API refused: it emits the in-band event and dies non-zero,
@@ -108,38 +104,106 @@ budget_wait_for_exit() {
 @test "a window this pack cannot read is not read as zero" {
   # The unit test the spec allows itself here, and the reason is that this is
   # where a budget watch goes quietly wrong: an absent figure read as 0% is a
-  # gate that passes everything and reports green. Driving the six shapes below
-  # through the loop would be six runs measuring one `sed`.
-  pack_run 'budget__window "{\"five_hour\":{\"utilization\":0.42,\"resets_at\":1785952800}}" five_hour'
+  # gate that passes everything and reports green. Driving each shape below
+  # through the loop would be a run per `sed`.
+  #
+  # `utilization` is a percent — "0-100", by the description the client ships
+  # with — and read as one, always ([119]). Until then a figure at or under 1 was
+  # taken for a fraction, a shape this repository had invented, so `1.0`, the
+  # first percent of every window, read 100 and stopped the night.
+  #
+  # The body is a variable of its own: bash 3.2 reads the quotes of a JSON object
+  # inside `"$( … )"` wrong and brace-expands it.
+  pack_run 'for u in 0.0 1.0 4.0 42.0 95.0 100.0; do
+      body="{\"five_hour\":{\"utilization\":$u,\"resets_at\":1785952800}}"
+      printf "%s=[%s]\n" "$u" "$(budget__window "$body" five_hour)"
+    done'
   assert_success
-  assert_output_contains "42 1785952800"
+  assert_output_contains "0.0=[0 1785952800]"
+  assert_output_contains "1.0=[1 1785952800]"
+  assert_output_contains "4.0=[4 1785952800]"
+  assert_output_contains "42.0=[42 1785952800]"
+  assert_output_contains "95.0=[95 1785952800]"
+  assert_output_contains "100.0=[100 1785952800]"
 
-  # The percent form of the same figure. The schema is undocumented, so both are
-  # accepted and converted — but only inside a range that could be either.
-  pack_run 'budget__window "{\"five_hour\":{\"utilization\":42,\"resets_at\":1785952800}}" five_hour'
+  # Above 100 is a shape the client documents — usage can run past a window's
+  # cap — and it is the wall itself. Refused, as it was, the window went unwatched
+  # and a run with another window to read set off exactly where it should stop.
+  pack_run 'budget__window "{\"five_hour\":{\"utilization\":104.0,\"resets_at\":1785952800}}" five_hour'
   assert_success
-  assert_output_contains "42 1785952800"
+  assert_equal "$output" "104 1785952800"
 
-  # An ISO instant, which is the shape the spec names.
-  pack_run 'budget__window "{\"five_hour\":{\"utilization\":0.5,\"resets_at\":\"2026-08-05T18:00:00Z\"}}" five_hour'
+  # `utilization_precise` is the client's figure for display, and the client says
+  # why it is not the one to decide on: "a blocked account can read just under
+  # 100 here". It is not read, neither in place of the other nor alone.
+  pack_run 'budget__window "{\"five_hour\":{\"utilization\":100.0,\"utilization_precise\":99.6,\"resets_at\":1785952800}}" five_hour'
   assert_success
-  assert_output_contains "50 "
+  assert_equal "$output" "100 1785952800"
+  pack_run 'budget__window "{\"five_hour\":{\"utilization_precise\":99.6,\"resets_at\":1785952800}}" five_hour || printf "refused\n"'
+  assert_success
+  assert_equal "$output" "refused"
 
-  # And the three refusals. A window that is not there, a utilisation that is not
-  # a number, and a figure outside any range this pack can interpret: all three
-  # print nothing, and `budget_check` counts that as "not watched" rather than as
-  # "nothing used".
-  pack_run 'budget__window "{\"seven_day\":{\"utilization\":0.1}}" five_hour || printf "refused\n"'
+  # And the refusals: a window that is not there, and a figure that is not one —
+  # a word, null, a negative. Each prints nothing, and `budget_check` counts that
+  # as "not watched" rather than as "nothing used".
+  pack_run 'budget__window "{\"seven_day\":{\"utilization\":10.0}}" five_hour || printf "refused\n"'
   assert_success
-  assert_output_contains "refused"
+  assert_equal "$output" "refused"
 
-  pack_run 'budget__window "{\"five_hour\":{\"utilization\":\"lots\"}}" five_hour || printf "refused\n"'
+  pack_run 'for u in "\"lots\"" null -3.0; do
+      budget__window "{\"five_hour\":{\"utilization\":$u,\"resets_at\":1785952800}}" five_hour ||
+        printf "%s refused\n" "$u"
+    done'
   assert_success
-  assert_output_contains "refused"
+  assert_output_contains '"lots" refused'
+  assert_output_contains "null refused"
+  assert_output_contains "-3.0 refused"
+}
 
-  pack_run 'budget__window "{\"five_hour\":{\"utilization\":420}}" five_hour || printf "refused\n"'
+@test "a reset is read in every shape the endpoint writes it, and guessed in none" {
+  # The endpoint writes `resets_at` as an ISO instant with microseconds and a
+  # `+00:00` offset ([119]). Until then only `…Z` and an epoch were read: the reset
+  # of a real wall was empty, so a spent session window stopped the run instead of
+  # pausing it ([08]) and a weekly one armed nothing ([09]). The three spellings of
+  # 18:00 UTC below are one instant; the in-band event writes an epoch.
+  pack_run 'for v in 2026-12-08T18:00:00.308349+00:00 2026-12-08T18:00:00+00:00 \
+      2026-12-08T20:00:00+02:00 2026-12-08T18:00:00Z 2026-12-08T18:00:00.221755Z \
+      1796752800 null "not an instant"; do
+      if e="$(budget__epoch "$v")"; then printf "%s=[%s]\n" "$v" "$e"; else printf "%s refused\n" "$v"; fi
+    done'
   assert_success
-  assert_output_contains "refused"
+  assert_output_contains "2026-12-08T18:00:00.308349+00:00=[1796752800]"
+  assert_output_contains "2026-12-08T18:00:00+00:00=[1796752800]"
+  assert_output_contains "2026-12-08T20:00:00+02:00=[1796752800]"
+  assert_output_contains "2026-12-08T18:00:00Z=[1796752800]"
+  assert_output_contains "2026-12-08T18:00:00.221755Z=[1796752800]"
+  assert_output_contains "1796752800=[1796752800]"
+  # Nothing guessed: a run that slept a made-up span would be worse than one that
+  # stopped and said why.
+  assert_output_contains "null refused"
+  assert_output_contains "not an instant refused"
+}
+
+@test "the fake speaks the shape the endpoint answered" {
+  # Every test in this file reads `usage_payload`, and until [119] the pack was
+  # right about every fake and wrong about the endpoint: the fakes wrote a shape
+  # this repository had made up. So the fake is held to the capture of 08/12/2026
+  # key for key — a key the endpoint answers and the fake does not, or the other
+  # way round, is a fake drifting off on its own again.
+  usage_payload 10.0 "$(budget_soon 3600)" 5.0 "$(budget_soon 200000)" 1.0 >"$RALPH_TEST_DIR/fake.json"
+  budget_capture >"$RALPH_TEST_DIR/capture.json"
+  pack_run 'for f in capture fake; do
+      printf "%s:" "$f"
+      forge_json <"'"$RALPH_TEST_DIR"'/$f.json" | cut -f1 | LC_ALL=C sort | tr "\n" " "
+      printf "\n"
+    done'
+  assert_success
+  local capture fake
+  capture="$(printf '%s\n' "$output" | sed -n 's/^capture://p')"
+  fake="$(printf '%s\n' "$output" | sed -n 's/^fake://p')"
+  [ -n "$capture" ] || fail "the capture read as nothing: $output"
+  assert_output_contains "limits.2.scope.model.display_name"
+  assert_equal "$fake" "$capture"
 }
 
 @test "an endpoint that answers nothing readable does not look like an empty budget" {
@@ -160,7 +224,7 @@ budget_wait_for_exit() {
 
 @test "under the thresholds the endpoint is asked, with its User-Agent, and nothing else changes" {
   use_tickets 01-alpha
-  usage_respond "$(budget_payload 0.10 "$(budget_soon 3600)")"
+  usage_respond "$(usage_payload 10.0 "$(budget_soon 3600)")"
 
   run_loop
   assert_success
@@ -178,7 +242,7 @@ budget_wait_for_exit() {
 
 @test "the answer is cached: two iterations, one question" {
   use_tickets 01-alpha 02-beta
-  usage_respond "$(budget_payload 0.10 "$(budget_soon 3600)")"
+  usage_respond "$(usage_payload 10.0 "$(budget_soon 3600)")"
 
   run_loop
   assert_success
@@ -198,7 +262,7 @@ budget_wait_for_exit() {
   # sets it to nothing.
   use_tickets 01-alpha 02-beta
   set_config USAGE_CACHE_TTL 0
-  usage_respond "$(budget_payload 0.10 "$(budget_soon 3600)")"
+  usage_respond "$(usage_payload 10.0 "$(budget_soon 3600)")"
 
   run_loop
   assert_success
@@ -209,14 +273,20 @@ budget_wait_for_exit() {
   # The third acceptance criterion end to end: over THRESH_5H, sleep to the
   # reset, then grind. Both halves matter — a gate that paused and stopped would
   # satisfy "it paused".
+  #
+  # At the threshold exactly, with the reset as the endpoint writes it — an ISO
+  # instant with microseconds and `+00:00`. Until [119] that instant was not one
+  # this pack could read, and this run stopped at the wall instead of waiting it
+  # out: "not an instant this run can wait for".
   use_tickets 01-alpha
   usage_respond \
-    "$(budget_payload 0.99 "$(budget_soon 2)")" \
-    "$(budget_payload 0.10 "$(budget_soon 3600)")"
+    "$(usage_payload 95.0 "$(budget_soon 2)")" \
+    "$(usage_payload 10.0 "$(budget_soon 3600)")"
 
   run_loop
   assert_success
-  assert_output_contains "five_hour is at 99% of the subscription and this project stops at 95%"
+  assert_output_contains "five_hour is at 95% of the subscription and this project stops at 95%"
+  refute_output_contains "not an instant this run can wait for"
   assert_output_contains "the session window is spent — pausing"
   # It came back out, and the ticket was ground after the wall rather than
   # before it: no session was spawned until the window had reset.
@@ -238,7 +308,7 @@ budget_wait_for_exit() {
   # an iteration and `ITER_CAP` never sees it. A test that asserted on an exit
   # code would hang rather than fail.
   use_tickets 01-alpha
-  usage_respond "$(budget_payload 0.99 "$(budget_soon 1)")"
+  usage_respond "$(usage_payload 99.0 "$(budget_soon 1)")"
 
   bash "$PACK_DIR/loop.sh" >"$RALPH_TEST_DIR/loop.out" 2>&1 &
   PACK_BG_PID=$!
@@ -257,7 +327,7 @@ budget_wait_for_exit() {
 
 @test "a weekly limit stops the run instead of holding a process open for days" {
   use_tickets 01-alpha
-  usage_respond "$(budget_payload 0.10 "$(budget_soon 3600)" 0.85 "$(budget_soon 200000)")"
+  usage_respond "$(usage_payload 10.0 "$(budget_soon 3600)" 80.0 "$(budget_soon 200000)")"
 
   run_loop
   # Exit 6 and not 4: this is the one stop that lifts on its own at a known
@@ -266,6 +336,7 @@ budget_wait_for_exit() {
   # this test asserts the handover happened and test/scheduler.bats asserts what
   # it handed over.
   assert_failure 6
+  assert_output_contains "seven_day is at 80% of the subscription and this project stops at 80%"
   assert_output_contains "the weekly usage limit blocks this run (seven_day"
   assert_output_contains "armed a one-shot successor"
   assert_equal "$(at_call_count)" "1"
@@ -274,30 +345,135 @@ budget_wait_for_exit() {
   assert_file_contains "$FEATURE_DIR/run.log" "budget-wall"
 }
 
-@test "the weekly opus limit is watched only by a run that spends it" {
-  # A haiku night gated on a limit it does not touch would be a refusal nobody
-  # could act on: the ticket is fine, the model is fine, and there is nothing to
-  # do but wait a week.
+@test "the answer the endpoint really gave is read as the room it describes" {
+  # The capture of 08/12/2026, as it came: `seven_day` at `1.0` — 0.6% by
+  # `utilization_precise` — and `five_hour` at `6.0`. Read as a fraction, which is
+  # what every fake in this repository wrote until [119], `1.0` is 100%: a run
+  # started at that minute with a token stopped at its first check, and armed
+  # nothing, because the reset was not an instant it could read either.
   use_tickets 01-alpha
-  set_config MODEL "test-model"
-  usage_respond "$(budget_payload 0.10 "$(budget_soon 3600)" 0.05 "$(budget_soon 200000)" 0.99)"
+  usage_respond "$(budget_capture)"
 
   run_loop
   assert_success
   assert_ticket_status 01-alpha resolved
+  refute_output_contains "this project stops at"
+  refute_output_contains "pausing"
+  refute_output_contains "not watched"
 }
 
-@test "the weekly opus limit stops a run that does spend it" {
-  # The twin of the test above: without it, a module that ignored the opus window
-  # outright would pass that one.
+@test "a window past its cap stops the run instead of going unwatched" {
+  # Above 100 is a shape the client documents: usage can run past a window's cap.
+  # Until [119] a figure above 100 was refused as unreadable, the window was not
+  # watched, and the run set off on the strength of the other one — at the wall.
   use_tickets 01-alpha
-  set_config MODEL "claude-opus-5"
-  usage_respond "$(budget_payload 0.10 "$(budget_soon 3600)" 0.05 "$(budget_soon 200000)" 0.99)"
+  usage_respond "$(usage_payload 10.0 "$(budget_soon 3600)" 104.0 "$(budget_soon 200000)")"
 
   run_loop
   assert_failure 6
-  assert_output_contains "seven_day_opus is at 99%"
+  assert_output_contains "seven_day is at 104% of the subscription and this project stops at 80%"
   assert_equal "$(claude_call_count)" "0"
+  assert_ticket_status 01-alpha ready-for-agent
+}
+
+@test "the weekly limit of the model a run spends stops it" {
+  # The endpoint carries a weekly limit per model in `limits[]` (`kind`
+  # `weekly_scoped`), and `seven_day_opus` — what this guard read until [119] — is
+  # answered as null. A run spends a row when the row's name, lower-cased, is in
+  # its MODEL, lower-cased: `claude-fable-5-1` spends "Fable". Without the guard, a
+  # Fable night at its weekly cap spawns into a wall until STERILE_K stops it.
+  use_tickets 01-alpha
+  set_config MODEL "claude-fable-5-1"
+  usage_respond "$(usage_payload 10.0 "$(budget_soon 3600)" 5.0 "$(budget_soon 200000)" 99.0)"
+
+  run_loop
+  # The weekly path of the loop, which is what a row that is days out needs:
+  # exit 6, and a successor at its reset (test/scheduler.bats asserts the instant).
+  assert_failure 6
+  assert_output_contains "weekly_scoped (Fable) is at 99% of the subscription and this project stops at 80%"
+  assert_output_contains "the weekly usage limit blocks this run (weekly_scoped"
+  assert_output_contains "armed a one-shot successor"
+  assert_equal "$(at_call_count)" "1"
+  assert_equal "$(claude_call_count)" "0"
+}
+
+@test "a per-model weekly limit is watched only by a run that spends it" {
+  # The twin, on the same answer: a sonnet night stopped on the Fable cap would be
+  # a refusal nobody could act on — the ticket is fine, the model is fine, and
+  # there is nothing to do but wait a week. Without it, a guard that blocked on
+  # every per-model row would pass the test above.
+  use_tickets 01-alpha
+  set_config MODEL sonnet
+  usage_respond "$(usage_payload 10.0 "$(budget_soon 3600)" 5.0 "$(budget_soon 200000)" 99.0)"
+
+  run_loop
+  assert_success
+  assert_ticket_status 01-alpha resolved
+  # And a row this run does not spend is not one it has anything to say about.
+  refute_output_contains "weekly_scoped"
+}
+
+@test "a model is named by its row, lower-cased, anywhere in MODEL" {
+  pack_run 'for m in fable Fable claude-fable-5-1 CLAUDE-FABLE-5-1 sonnet claude-sonnet-5-5 ""; do
+      if MODEL="$m" budget__spends Fable; then printf "[%s] spends\n" "$m"; else printf "[%s] does not\n" "$m"; fi
+    done'
+  assert_success
+  assert_output_contains "[fable] spends"
+  assert_output_contains "[Fable] spends"
+  assert_output_contains "[claude-fable-5-1] spends"
+  assert_output_contains "[CLAUDE-FABLE-5-1] spends"
+  assert_output_contains "[sonnet] does not"
+  assert_output_contains "[claude-sonnet-5-5] does not"
+  assert_output_contains "[] does not"
+}
+
+@test "a per-model limit this run spends and cannot read is said, never read as zero" {
+  use_tickets 01-alpha
+  set_config MODEL fable
+  usage_respond "$(usage_payload 10.0 "$(budget_soon 3600)" 5.0 "$(budget_soon 200000)" null)"
+
+  run_loop
+  assert_success
+  assert_ticket_status 01-alpha resolved
+  assert_output_contains "the usage endpoint answered without weekly_scoped (Fable): those windows are not watched by this run"
+
+  # And an answer with no `limits[]` to read says so too: nothing in it can tell
+  # which rows MODEL would have spent. The windows are still read.
+  usage_respond "$(usage_payload 10.0 "$(budget_soon 3600)" 5.0 "$(budget_soon 200000)" 99.0 |
+    sed 's/"limits":\[.*\],"weekly_scoped_shares"/"weekly_scoped_shares"/')"
+  pack_run 'budget_check; printf "state=%s\n" "$RALPH_BUDGET_STATE"'
+  assert_success
+  assert_output_contains "the usage endpoint answered without limits[]: those windows are not watched by this run"
+  assert_output_contains "state=ok"
+}
+
+@test "a per-model limit is known by its kind, whatever group it is filed under" {
+  # The client's rule for a row of `limits[]`: "classify a row on this [kind],
+  # never on a label". The group is a label the server may move a row between.
+  use_tickets 01-alpha
+  set_config MODEL fable
+  usage_respond "$(usage_payload 10.0 "$(budget_soon 3600)" 5.0 "$(budget_soon 200000)" 99.0 |
+    sed 's/"kind":"weekly_scoped","group":"weekly"/"kind":"weekly_scoped","group":"model"/')"
+
+  run_loop
+  assert_failure 6
+  assert_output_contains "weekly_scoped (Fable) is at 99%"
+}
+
+@test "a sentence of the server's this pack cannot decode does not switch the watch off" {
+  # The per-model rows nest an object, so they are read by the pack's strict JSON
+  # reader, and that reader refuses a whole document over one `\u` escape above
+  # ASCII. The full answer carries the server's prose besides (`spend.disclaimer`
+  # on 08/12, plain ASCII that day). Handed the whole answer, one escaped dash in
+  # a sentence nobody reads would leave a Fable night at its cap unwatched.
+  use_tickets 01-alpha
+  set_config MODEL fable
+  usage_respond "$(usage_payload 10.0 "$(budget_soon 3600)" 5.0 "$(budget_soon 200000)" 99.0 |
+    sed 's/^{/{"spend":{"disclaimer":"Usage \\u2014 credits"},/')"
+
+  run_loop
+  assert_failure 6
+  assert_output_contains "weekly_scoped (Fable) is at 99%"
 }
 
 @test "a reset further out than the cap is not slept to, it is reported" {
@@ -312,7 +488,7 @@ budget_wait_for_exit() {
   # is wrong and the assertion is red after fifteen seconds rather than never.
   use_tickets 01-alpha
   set_config BUDGET_MAX_PAUSE 3
-  usage_respond "$(budget_payload 0.99 "$(budget_soon 15)")"
+  usage_respond "$(usage_payload 99.0 "$(budget_soon 15)")"
 
   run_loop
   assert_failure 6
@@ -327,7 +503,7 @@ budget_wait_for_exit() {
   # in the gate's fan). The pause is stepped for exactly this, and the assertion
   # is the wall clock — a run that ignored the stop would come back in a minute.
   use_tickets 01-alpha
-  usage_respond "$(budget_payload 0.99 "$(budget_soon 20)")"
+  usage_respond "$(usage_payload 99.0 "$(budget_soon 20)")"
 
   bash "$PACK_DIR/loop.sh" >"$RALPH_TEST_DIR/loop.out" 2>&1 &
   PACK_BG_PID=$!
@@ -806,7 +982,7 @@ FAKE
   # And the refutation: put them all back and the same project runs. Without it,
   # a preflight that refused everything would satisfy every assertion above.
   set_config USAGE_CACHE_TTL "180"
-  usage_respond "$(budget_payload 0.10 "$(budget_soon 3600)")"
+  usage_respond "$(usage_payload 10.0 "$(budget_soon 3600)")"
   run_loop
   assert_success
   assert_ticket_status 01-alpha resolved
@@ -830,7 +1006,7 @@ FAKE
   use_tickets 01-alpha 02-beta
   usage_respond ''
   harness_real_curl stdout
-  budget_payload 0.10 "$(budget_soon 3600)" 0.99 "$(budget_soon 200000)" \
+  usage_payload 10.0 "$(budget_soon 3600)" 99.0 "$(budget_soon 200000)" \
     >"$SHIM_STATE/forged.json"
   script_claude <<FAKE
 #!/usr/bin/env bash
@@ -859,7 +1035,7 @@ FAKE
   local real
   real="$(PATH="${PATH#"$SHIM_BIN":}" command -v curl)"
   run "$real" -sS --max-time 3 --connect-to ::127.0.0.1:9 https://api.invalid/api/oauth/usage
-  assert_output_contains '"seven_day":{"utilization":0.99'
+  assert_output_contains '"seven_day":{"utilization":99.0'
 }
 
 # ── [106] the usage token command, where it is evaluated ─────────────────────
@@ -894,7 +1070,7 @@ budget__token_probe() {
 
 @test "the usage token command holds nothing of the pilot that evaluates it, a sibling's answer included" {
   budget__token_probe
-  usage_respond "$(budget_payload 0.10 "$(budget_soon 3600)" 0.10 "$(budget_soon 200000)")"
+  usage_respond "$(usage_payload 10.0 "$(budget_soon 3600)" 10.0 "$(budget_soon 200000)")"
   pack_run "$budget__pilot_holding"'
     budget_check || true
     printf "pilot=[%s]\n" "$(cat <&6)"
@@ -944,7 +1120,7 @@ budget__sleeping_token() {
 
 @test "the usage token command holds the pilot for the endpoint's seconds, then is taken down" {
   budget__sleeping_token 30
-  usage_respond "$(budget_payload 0.10 "$(budget_soon 3600)" 0.10 "$(budget_soon 200000)")"
+  usage_respond "$(usage_payload 10.0 "$(budget_soon 3600)" 10.0 "$(budget_soon 200000)")"
   pack_run '
     USAGE_TOKEN_CMD="\"\$RALPH_SHIM_STATE/usage-token\""
     s=$SECONDS
@@ -973,7 +1149,7 @@ budget__sleeping_token() {
 
 @test "the paired witness: a slow usage token command within the endpoint's seconds is waited for" {
   budget__sleeping_token 2
-  usage_respond "$(budget_payload 0.10 "$(budget_soon 3600)" 0.10 "$(budget_soon 200000)")"
+  usage_respond "$(usage_payload 10.0 "$(budget_soon 3600)" 10.0 "$(budget_soon 200000)")"
   pack_run '
     USAGE_TOKEN_CMD="\"\$RALPH_SHIM_STATE/usage-token\""
     budget_check || true
@@ -989,21 +1165,26 @@ budget__sleeping_token() {
 @test "the real usage endpoint answers something this pack can read" {
   # The other half of what [20] does for the session stream, and the reason it is
   # opt-in is the same: network, a credential, and a live account. Everything
-  # above drives a fake whose payload this repository invented, so until a human
-  # runs this, "the pack can read that payload" is an assumption — and it is
-  # written down as one in docs/frontiere-de-confiance.md rather than implied by
-  # a green suite.
+  # above drives `usage_payload`, which is held to a capture of the real answer
+  # and is not the real answer: the client that writes it calls its shape
+  # experimental. This is the test that asks today's endpoint, with this pack's
+  # own request and readers — and the one that was not running when the readers
+  # were wrong ([119]): it skipped on every run, because the harness unset its
+  # token command before it could be read ([120]).
   #
-  #   RALPH_REAL_USAGE=1 USAGE_TOKEN_CMD='...' test/run.sh test/budget.bats
+  #   RALPH_REAL_USAGE=1 USAGE_TOKEN_CMD='...' test/run.sh test/budget.bats -f "real usage endpoint"
   if [ "${RALPH_REAL_USAGE:-0}" != 1 ]; then
     skip "set RALPH_REAL_USAGE=1 to run this against the real endpoint (network + a credential)"
   fi
-  if [ -z "${USAGE_TOKEN_CMD:-}" ]; then
-    skip "USAGE_TOKEN_CMD is not set: the endpoint needs a bearer token"
+  if [ -z "$RALPH_TEST_USAGE_TOKEN_CMD" ]; then
+    skip "RALPH_REAL_USAGE=1 was given without USAGE_TOKEN_CMD: the endpoint answers nothing this pack can read without a bearer token"
   fi
 
-  # The real curl, not the shim: the whole point is what the endpoint answers.
-  run env PATH="$(printf '%s' "$PATH" | sed "s#$SHIM_BIN:##")" \
+  # The real curl, not the shim: the whole point is what the endpoint answers. And
+  # the operator's HOME, where a run evaluates the token line and where its
+  # credential store answers. Whether the line printed a token is said; the token
+  # never is.
+  run env PATH="$(printf '%s' "$PATH" | sed "s#$SHIM_BIN:##")" HOME="$RALPH_TEST_HOST_HOME" \
     RALPH_CONFIG="$RALPH_CONFIG_FILE" bash -c '
       set -uo pipefail
       RALPH_DIR="$1"
@@ -1011,12 +1192,36 @@ budget__sleeping_token() {
       . "$RALPH_CONFIG"
       for lib in "$RALPH_DIR"/lib/*.sh; do . "$lib"; done
       USAGE_TOKEN_CMD="$2"
+      if [ -n "$(proc_eval_bounded "$BUDGET__REQUEST_SECONDS" USAGE_TOKEN_CMD "$USAGE_TOKEN_CMD")" ]; then
+        printf "token: printed\n"
+      else
+        printf "token: none\n"
+      fi
       body="$(budget__request)"
-      for window in five_hour seven_day seven_day_opus; do
-        printf "%s: %s\n" "$window" "$(budget__window "$body" "$window" || echo UNREADABLE)"
+      for window in five_hour seven_day; do
+        printf "%s: [%s]\n" "$window" "$(budget__window "$body" "$window" || echo UNREADABLE)"
       done
-    ' _ "$PACK_DIR" "${USAGE_TOKEN_CMD:-}"
+      if rows="$(budget__scoped_rows "$body")"; then
+        printf "limits: read\n"
+        [ -z "$rows" ] || printf "%s\n" "$rows" | sed "s/^/weekly_scoped: /"
+      else
+        printf "limits: UNREADABLE\n"
+      fi
+    ' _ "$PACK_DIR" "$RALPH_TEST_USAGE_TOKEN_CMD"
 
   assert_success
+  assert_output_contains "token: printed"
+  # A percent AND a reset, for both windows: until [119] only `UNREADABLE` was
+  # refuted, and the real answer read `6 ` — a percent with no reset — and passed.
+  printf '%s\n' "$output" | grep -Eq '^five_hour: \[[0-9]+ [0-9]+\]$' ||
+    fail "five_hour is not a percent and a reset: $output"
+  printf '%s\n' "$output" | grep -Eq '^seven_day: \[[0-9]+ [0-9]+\]$' ||
+    fail "seven_day is not a percent and a reset: $output"
+  # And every per-model row there is, read the same way. `seven_day_opus` is not
+  # asked for any more: the endpoint answers it as null.
+  assert_output_contains "limits: read"
+  ! printf '%s\n' "$output" | grep '^weekly_scoped: ' |
+    grep -Evq "^weekly_scoped: [^$(printf '\t')]+$(printf '\t')[0-9]+ [0-9]+\$" ||
+    fail "a per-model row is not a percent and a reset: $output"
   refute_output_contains "UNREADABLE"
 }

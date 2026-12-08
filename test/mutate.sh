@@ -2164,13 +2164,17 @@ mutation "08 every session looks refused" "$BUDGET" \
   's/^budget_refused\(\) \{/budget_refused() { return 0;/m' \
   test/budget.bats "still a crash"
 
-mutation "08 the opus limit gates a run that does not spend it" "$BUDGET" \
-  's/      if \[ "\$name" = seven_day_opus \] && ! budget__spends_opus; then/      if false; then/' \
-  test/budget.bats "only by a run that spends it"
+# The opus guard of [08], on the limit that replaced it ([119]): the endpoint
+# answers `seven_day_opus` as null, and a model's weekly limit is a row of
+# `limits[]`, spent by a run whose MODEL names it. Both directions of ignoring
+# MODEL, on the twins that run the same answer.
+mutation "08 a per-model limit gates a run that does not spend it" "$BUDGET" \
+  's/^budget__spends\(\) \{/budget__spends() { return 0;/m' \
+  test/budget.bats "watched only by a run that spends it"
 
-mutation "08 the opus limit is never watched" "$BUDGET" \
-  's/^budget__spends_opus\(\) \{/budget__spends_opus() { return 1;/m' \
-  test/budget.bats "stops a run that does spend it"
+mutation "08 a per-model limit is never watched" "$BUDGET" \
+  's/^budget__spends\(\) \{/budget__spends() { return 1;/m' \
+  test/budget.bats "the weekly limit of the model a run spends stops it"
 
 mutation "08 a budget that is off is asked anyway" "$BUDGET" \
   's/^budget_enabled\(\) \{/budget_enabled() { return 0;/m' \
@@ -8755,6 +8759,77 @@ mutation "116 the receipt drops a last line with no newline" "$RECEIPT" \
 mutation "116 the receipt counts what it was handed rather than what the branch wrote" "$RECEIPT" \
   's/  case "\$total" in \x27\x27 \| \*\[!0-9\]\*\) total="\$n" ;; esac/  total="\$n"/' \
   test/receipt.bats "kept line for line"
+
+# ── [119] the endpoint read in the shape it answers ──────────────────────────
+#
+# Until [119] no entry covered a rule of the endpoint's readers: the fakes and the
+# readers had been written against one invented shape, and every rule held only
+# against it. Each guarantee below is tested on a body in the real shape — the
+# capture of 08/12/2026, or `usage_payload`, which is held to it key for key.
+#
+# The opt-in test that asks the real endpoint ("the real usage endpoint answers
+# something this pack can read") is not here: it skips without a network and a
+# credential, so a mutation would read VACUOUS on a test that never ran. Its
+# guarantee is a measurement at a date, written down in [119], not a property
+# this gate can hold.
+
+mutation "119 a figure at or under 1 is read as a fraction again" "$BUDGET" \
+  's/    p = int\(u \+ 0\.5\)\n/    p = (u <= 1 ? int(u * 100 + 0.5) : int(u + 0.5))\n/' \
+  test/budget.bats "the answer the endpoint really gave"
+
+mutation "119 a figure above 100 is refused again" "$BUDGET" \
+  's/    p = int\(u \+ 0\.5\)\n/    if (u > 100) exit 1\n    p = int(u + 0.5)\n/' \
+  test/budget.bats "a window past its cap"
+
+mutation "119 the fraction of a reset is left in, and the pause cannot wait for it" "$BUDGET" \
+  's#    -e \x27s/\\\.\[0-9\]\*\\\(\[Zz\+-\]\\\)/\\1/\x27 \\\n##' \
+  test/budget.bats "a spent session window is waited out"
+
+mutation "119 the fraction of a reset is left in, and no successor is armed on it" "$BUDGET" \
+  's#    -e \x27s/\\\.\[0-9\]\*\\\(\[Zz\+-\]\\\)/\\1/\x27 \\\n##' \
+  test/scheduler.bats "a weekly wall arms exactly one successor"
+
+mutation "119 the colon of an offset is left in, and the pause cannot wait for it" "$BUDGET" \
+  's#\\\(\[\+-\]\[0-9\]\[0-9\]\\\):\\\(#\\([+-][0-9][0-9]\\)::\\(#' \
+  test/budget.bats "a spent session window is waited out"
+
+mutation "119 the colon of an offset is left in, and no successor is armed on it" "$BUDGET" \
+  's#\\\(\[\+-\]\[0-9\]\[0-9\]\\\):\\\(#\\([+-][0-9][0-9]\\)::\\(#' \
+  test/scheduler.bats "a weekly wall arms exactly one successor"
+
+mutation "119 a per-model row is classified by its group" "$BUDGET" \
+  's/if \(v\[r, "kind"\] != "weekly_scoped" \|\| /if (v[r, "group"] != "weekly" || /' \
+  test/budget.bats "known by its kind"
+
+mutation "119 the per-model rows are read out of the whole answer" "$BUDGET" \
+  's/  flat="\$\(printf \x27\{"limits":%s\}\x27 "\$limits" \| forge_json/  flat="\$(printf \x27%s\x27 "\$1" | forge_json/' \
+  test/budget.bats "a sentence of the server"
+
+mutation "119 a per-model row this run spends and cannot read goes unsaid" "$BUDGET" \
+  's/      printf \x27%s\\t-\\n\x27 "\$name"\n/      :\n/' \
+  test/budget.bats "cannot read is said"
+
+mutation "119 an answer whose limits cannot be read goes unsaid" "$BUDGET" \
+  's/    printf \x27weekly_scoped\\tlimits\[\]\\t-\\n\x27\n/    :\n/' \
+  test/budget.bats "cannot read is said"
+
+mutation "119 the scheduler cannot price a per-model wall" "$SCHEDULER_LIB" \
+  's/  printf \x27weekly_scoped\\t604800\\n\x27\n//' \
+  test/scheduler.bats "a per-model weekly wall arms its successor"
+
+mutation "119 the fake drops a key the endpoint answers" "$HARNESS" \
+  's/"seven_day_opus":null,"seven_day_sonnet":null,/"seven_day_opus":null,/' \
+  test/budget.bats "the fake speaks the shape"
+
+mutation "120 the harness unsets the real test's token before taking it" "$HARNESS" \
+  's/  RALPH_TEST_USAGE_TOKEN_CMD="\$\{USAGE_TOKEN_CMD:-\}"\n//' \
+  test/smoke.bats "token command of the real-endpoint test"
+
+# Measured in delivering [119]: under the harness's HOME the login keychain answers
+# nothing (`security` exits 44), and the real test read `token: none`.
+mutation "120 the real test's token line runs under the harness's HOME" "$HARNESS" \
+  's/  RALPH_TEST_HOST_HOME="\$HOME"\n/  RALPH_TEST_HOST_HOME="\$RALPH_PACK_ROOT"\n/' \
+  test/smoke.bats "token command of the real-endpoint test"
 
 # ── the canary ───────────────────────────────────────────────────────────────
 

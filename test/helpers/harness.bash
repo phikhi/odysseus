@@ -70,7 +70,8 @@
 #   stub_call_count NAME           how many times it ran
 #   usage_respond JSON [JSON ...]  body served for /api/oauth/usage; several
 #                                  bodies answer one call each, last one repeats
-#   usage_exit CODE                curl exit code
+#   usage_payload FIVE RESET ...   such a body, in the shape the endpoint answers
+#   usage_exit CODE               curl exit code
 #   curl_call_count                how many times the endpoint was asked
 #   at_exit CODE                   `at` exit code
 #   at_calls                       recorded `at` invocations
@@ -85,6 +86,17 @@ RALPH_FIXTURES="$RALPH_PACK_ROOT/test/fixtures"
 RALPH_TEMPLATE_FEATURE=demo
 
 harness_setup() {
+  # The one opt-in that names a key of the `.example` ([120]): the real-endpoint
+  # test in budget.bats is run as `RALPH_REAL_USAGE=1 USAGE_TOKEN_CMD='…'`, and the
+  # line below it unsets `USAGE_TOKEN_CMD` for the reason it unsets every key — an
+  # exported one would answer for every other test's config. Taken first, under a
+  # name of this harness that nothing exports, so that test reads what the operator
+  # gave it; until then it skipped on every run, and blamed the operator. And the
+  # HOME that line runs under in a real run, taken before `harness__install_shims`
+  # moves it, as `claude-contract.bash` does: a credential store lives there — the
+  # macOS login keychain answers nothing under another HOME (`security` exits 44).
+  RALPH_TEST_USAGE_TOKEN_CMD="${USAGE_TOKEN_CMD:-}"
+  RALPH_TEST_HOST_HOME="$HOME"
   harness__clear_env
   RALPH_TEST_FEATURE="${1:-$RALPH_TEMPLATE_FEATURE}"
   # Normalised: macOS TMPDIR ends in a slash, and the pack reports paths that
@@ -1794,6 +1806,64 @@ usage_respond() {
     printf '%s' "$body" >"$SHIM_STATE/curl.body.$i"
   done
   printf '%s' "${!#}" >"$SHIM_STATE/curl.body"
+}
+
+# A body for `usage_respond`, in the shape the endpoint answered on 08/12/2026
+# (`claude` 2.1.336) and not in one this repository made up: until [119] every
+# fake here wrote `utilization` as a fraction, a reset as an epoch and an opus
+# window that was always there, and the pack read exactly that — a real answer at
+# 1% read as 100%. `test/fixtures/usage-endpoint.json` is the capture, reduced to
+# what the pack reads; `budget.bats` holds this helper to its keys.
+#
+#   usage_payload FIVE FIVE_RESET [WEEK] [WEEK_RESET] [ROW] [ROW_RESET] [ROW_NAME]
+#
+# A figure is a percent, written as the endpoint writes it (`95.0`), or `null`.
+# `utilization_precise` repeats it: the pack reads `utilization` and only that.
+# A reset is an epoch, written as the endpoint's ISO instant, or anything else,
+# written as the text it is. ROW is the one per-model weekly limit of `limits[]`
+# (`weekly_scoped`), named "Fable" unless ROW_NAME says otherwise.
+usage_payload() {
+  local five="$1" five_reset="$2" week="${3:-5.0}" week_reset="${4:-$2}"
+  local row="${5:-0.0}" row_reset="${6:-${4:-$2}}" name="${7:-Fable}"
+  local f w r
+  f="$(usage__instant "$five_reset")" || return 1
+  w="$(usage__instant "$week_reset")" || return 1
+  r="$(usage__instant "$row_reset")" || return 1
+  printf '{"five_hour":{"utilization":%s,"utilization_precise":%s,"resets_at":%s,"limit_dollars":null,"used_dollars":null,"remaining_dollars":null,"locked_reason":null},' \
+    "$five" "$five" "$f"
+  printf '"seven_day":{"utilization":%s,"utilization_precise":%s,"resets_at":%s,"limit_dollars":null,"used_dollars":null,"remaining_dollars":null,"locked_reason":null},' \
+    "$week" "$week" "$w"
+  printf '"seven_day_oauth_apps":null,"seven_day_opus":null,"seven_day_sonnet":null,"limits":['
+  printf '{"kind":"session","group":"session","percent":%s,"severity":"normal","resets_at":%s,"scope":null,"is_active":true,"percent_precise":%s},' \
+    "$(usage__whole "$five")" "$f" "$five"
+  printf '{"kind":"weekly_all","group":"weekly","percent":%s,"severity":"normal","resets_at":%s,"scope":null,"is_active":false,"percent_precise":%s},' \
+    "$(usage__whole "$week")" "$w" "$week"
+  printf '{"kind":"weekly_scoped","group":"weekly","percent":%s,"severity":"normal","resets_at":%s,"scope":{"model":{"id":null,"display_name":"%s"},"surface":null},"is_active":false,"percent_precise":%s}],' \
+    "$(usage__whole "$row")" "$r" "$name" "$row"
+  printf '"weekly_scoped_shares":[{"limit_index":2,"used_percent_of_weekly":0,"allowance_percent_of_weekly":50}]}\n'
+}
+
+# `limits[]` writes a whole percent where the window writes `6.0`.
+usage__whole() {
+  case "$1" in
+    null) printf 'null' ;;
+    *) LC_ALL=C awk -v u="$1" 'BEGIN { printf "%d", int(u + 0.5) }' ;;
+  esac
+}
+
+# The microseconds are the capture's: a reader that only copes with whole seconds
+# has to meet them.
+usage__instant() {
+  local at
+  case "$1" in
+    null) printf 'null' ;;
+    '' | *[!0-9]*) printf '"%s"' "$1" ;;
+    *)
+      at="$(date -u -r "$1" +%Y-%m-%dT%H:%M:%S 2>/dev/null)" ||
+        at="$(date -u -d "@$1" +%Y-%m-%dT%H:%M:%S 2>/dev/null)" || return 1
+      printf '"%s.308349+00:00"' "$at"
+      ;;
+  esac
 }
 
 # How many times the endpoint was asked, counted from the slots the shim claimed.

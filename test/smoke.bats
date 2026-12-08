@@ -321,6 +321,27 @@ MODULES
   assert_output_contains "DISABLE_AUTO_COMPACT=1"
 }
 
+@test "the token command of the real-endpoint test is kept from the pack, not from the test" {
+  # `USAGE_TOKEN_CMD` is a key of the `.example`, so the harness unsets it, and
+  # rightly: exported, it would answer for every other test's config. It is also
+  # what the opt-in test of budget.bats is run with, and until [120] that test read
+  # it after the unset and skipped on every run. Taken first, under a name of the
+  # harness: the pack still never sees it, and the one test that asks does.
+  #
+  # With the HOME it runs under in a real run, which is where a credential store
+  # answers: the harness moves HOME into the test's directory, and the login
+  # keychain does not answer there.
+  local host="$RALPH_TEST_DIR.host-home"
+  harness_teardown
+  export USAGE_TOKEN_CMD='printf usage-token'
+  export HOME="$host"
+  harness_setup
+  assert_equal "${USAGE_TOKEN_CMD:-unset}" "unset"
+  assert_equal "$RALPH_TEST_USAGE_TOKEN_CMD" "printf usage-token"
+  assert_equal "$RALPH_TEST_HOST_HOME" "$host"
+  [ "$HOME" != "$host" ] || fail "the harness left HOME where it found it: the test measures nothing"
+}
+
 @test "node, npm and npx are shadowed: the pack stays bash-only" {
   # 99, not 127: a plain "command not found" would be indistinguishable from
   # the tool simply being absent, and it makes bats warn.
@@ -483,11 +504,13 @@ FAKE
 }
 
 @test "the usage endpoint is injectable and records its User-Agent" {
-  usage_respond '{"five_hour":{"utilization":0.42,"resets_at":"2026-07-25T12:00:00Z"},"seven_day":{"utilization":0.11,"resets_at":"2026-07-31T00:00:00Z"}}'
+  # A body in the endpoint's shape ([119]), though only the shim reads it here: a
+  # body written by hand in a made-up shape is how every reader of it went wrong.
+  usage_respond "$(usage_payload 42.0 1785952800 11.0 1786492800)"
 
   run curl -s -H "User-Agent: claude-code/2.1.220" https://api.anthropic.com/api/oauth/usage
   assert_success
-  assert_output_contains '"utilization":0.42'
+  assert_output_contains '"five_hour":{"utilization":42.0,'
 
   run curl_calls
   assert_output_contains "User-Agent: claude-code"
