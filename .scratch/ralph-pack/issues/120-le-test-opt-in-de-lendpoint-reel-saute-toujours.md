@@ -4,11 +4,13 @@
 
 **Blocked by:** None
 
-**Write-surface:** à fixer au tri. Pressentie : `test/budget.bats`, `test/helpers/harness.bash`, `test/run.sh`, `test/mutate.sh`, `docs/frontiere-de-confiance.md`
+**Write-surface:** celle de [119], qui le livre
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 
-- [ ] À écrire au tri. Ce que la mesure exige déjà : lancé comme documenté avec une commande de jeton valide, le test **atteint** l'endpoint (une requête partie, un corps lu), au lieu de sauter. Un test opt-in qui saute alors que l'opt-in est donné est une faute visible, pas un skip.
+**Absorbé par [119]** (tri du 08/12/2026, décision de Philippe) : **ne se livre pas seul.** Son AC est un AC de [119] (« *[120] : le test opt-in tourne* »), livré dans la même branche ; la session qui livre [119] passe ce ticket à `resolved` avec le même merge. Raison : réparé seul, le test rougirait sur l'endpoint réel (il exige `seven_day_opus`, que la vraie réponse met à `null`), et réparé après, [119] n'aurait que la sonde hors harnais pour preuve « run réel ».
+
+- [ ] Voir [119], AC « *[120] : le test opt-in tourne* ». Ce que la mesure exigeait déjà : lancé comme documenté avec une commande de jeton valide, le test **atteint** l'endpoint (une requête partie, un corps lu), au lieu de sauter. Un test opt-in qui saute alors que l'opt-in est donné est une faute visible, pas un skip.
 
 ## Comments
 
@@ -26,3 +28,9 @@
 - **Une fois réparé, le test sera rouge** sur l'endpoint réel : il exige `seven_day_opus` lisible, et la vraie réponse le met à `null` ([119]). L'ordre des deux est à fixer au tri.
 
 - **À relire au tri** : les autres tests opt-in (`RALPH_REAL_*`) lisent-ils une variable que `harness__clear_env` désarme ? Mesuré ici pour `RALPH_REAL_CLAUDE` / `RALPH_REAL_MODEL` (non désarmés, le contrat réel a tourné) ; le reste n'a pas été recensé.
+
+- **Trié avec [119] le 08/12/2026** (`../sondes/triage-119/README.md`, Q4). Fusionné dans [119], décision de Philippe.
+  - **Depuis quand** : depuis la naissance du test. À `ddc9e32` ([08], 06/08/2026), `harness__clear_env` désarmait déjà toutes les clés du `.example`, `USAGE_TOKEN_CMD` compris : le test n'a jamais tourné. [89] (`3964a8b`) a protégé l'interrupteur `RALPH_REAL_USAGE` de ce désarmement (`smoke.bats` l. 146-152), pas le jeton.
+  - **Les autres opt-in** (« *à relire au tri* » ci-dessus) : `RALPH_REAL_USAGE`, `RALPH_REAL_CLAUDE`, `RALPH_REAL_MODEL`. Aucun n'est une clé du `.example`. Le seul opt-in qui lit une clé désarmée est `USAGE_TOKEN_CMD`.
+  - **Pourquoi `test/run.sh` sort de la surface** : `RALPH_REAL_CLAUDE` le traverse déjà (unité 1), l'environnement de l'opérateur arrive au test, c'est le harnais qui l'efface.
+  - **Même réparé, le test était trop faible** : il n'asserte que l'absence de `UNREADABLE`, et `budget__window` imprime `"6 "` (remise vide) sur la vraie réponse. [119] exige un pourcentage **et** une remise.
