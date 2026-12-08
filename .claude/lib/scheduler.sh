@@ -238,7 +238,10 @@ scheduler_caveat() {
 # How far out each window this pack prices may honestly reset, in seconds. A
 # `five_hour` window resets within five hours and a `seven_day` one within seven
 # days, by what the words mean: this is a ceiling those words carry, not a clamp
-# on arithmetic.
+# on arithmetic. `weekly_scoped` is the endpoint's word for the weekly limit of one
+# model, a row of its `limits[]` that `budget_check` blocks on ([119]). The
+# endpoint answers `seven_day_opus` as null and the pack no longer reads it there;
+# it stays because the in-band event can still name it.
 #
 # One table and not a `case` per reader, because it has two readers and they must
 # not drift apart: `scheduler_deadline` holds the instant a wall hands over to it,
@@ -248,6 +251,7 @@ scheduler__ceilings() {
   printf 'five_hour\t18000\n'
   printf 'seven_day\t604800\n'
   printf 'seven_day_opus\t604800\n'
+  printf 'weekly_scoped\t604800\n'
 }
 
 # The ceiling of one window, or non-zero for a name this pack does not know —

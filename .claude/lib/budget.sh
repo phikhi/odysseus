@@ -57,12 +57,16 @@
 # ## What is verified and what is merely built
 #
 # The in-band half is checked against the real binary by `test/contract-claude.bats`.
-# The endpoint half is not: the suite is hermetic, the endpoint is undocumented,
-# and the credential is the user's. `RALPH_REAL_USAGE=1` runs the one test that
-# points this module's own parser at the real thing — the same posture [20] takes
-# for the session stream. Until a human runs it, "this pack can read that payload"
-# is an assumption, and it is written down as one in
-# docs/frontiere-de-confiance.md rather than implied by a green suite.
+# The endpoint half is measured, and a measurement is not a promise. The suite is
+# hermetic, so its fake answers in the shape the endpoint answered on 08/12/2026
+# (`claude` 2.1.336), held key for key to a capture of it — until [119] the fake
+# wrote a shape this repository had made up, every reader here agreed with it,
+# and the real answer at 1% read as 100%. `RALPH_REAL_USAGE=1` runs the one test
+# that points this module's own request and readers at the real thing, the same
+# posture [20] takes for the session stream; since [120] it runs when asked
+# rather than skipping. The client that writes this answer calls its shape
+# experimental, so what it says next month is not something a test here can know:
+# docs/frontiere-de-confiance.md says so rather than a green suite implying it.
 
 budget__log() {
   printf 'ralph: budget: %s\n' "$*"
@@ -265,15 +269,16 @@ budget__fetch() {
 
 # One window of the payload as `<used-percent> <reset-epoch>`, or nothing.
 #
-# Deliberately not jq — the pack promises to run with nothing installed — and
-# deliberately tolerant about two things the schema of an undocumented endpoint
-# is entitled to differ on:
+# Deliberately not jq — the pack promises to run with nothing installed. And read
+# in the shape the endpoint answers, not in two shapes it might: until [119] this
+# was "deliberately tolerant" of a fraction or a percent, both of them guesses,
+# and the guess that `1` was a fraction read the first percent of every real
+# window as 100.
 #
-#   the reset key      `resets_at` (the spec) or `resetsAt` (the shape the
-#                      in-band event uses), as an epoch or as an ISO instant.
-#   the utilisation    a ratio in [0, 1], or a percent in (1, 100]. Both are
-#                      converted to percent. `1` is read as the ratio, which is
-#                      the cautious side of the one ambiguous value.
+#   the figure    `utilization`, a percent (`budget__percent`). Not
+#                 `utilization_precise`: the client keeps that one for display,
+#                 because "a blocked account can read just under 100 here".
+#   the reset     `resets_at`, an ISO instant (`budget__epoch`).
 #
 # What it is **not** tolerant about: a window it cannot read prints nothing.
 # Reading a missing figure as zero is the false green this whole pack is built to
@@ -285,12 +290,8 @@ budget__window() {
     sed -n "s/.*\"$name\":{\([^}]*\)}.*/\1/p")"
   [ -n "$object" ] || return 1
 
-  util="$(printf '%s' "$object" | sed -n 's/.*"utilization":\([0-9][0-9.]*\).*/\1/p')"
-  [ -n "$util" ] || return 1
-  pct="$(LC_ALL=C awk -v u="$util" 'BEGIN {
-    if (u < 0 || u > 100) exit 1
-    printf "%d\n", (u <= 1 ? int(u * 100 + 0.5) : int(u + 0.5))
-  }')" || return 1
+  util="$(printf '%s' "$object" | sed -n 's/.*"utilization":\([^,]*\).*/\1/p')"
+  pct="$(budget__percent "$util")" || return 1
   [ -n "$pct" ] || return 1
 
   reset="$(printf '%s' "$object" |
@@ -300,10 +301,35 @@ budget__window() {
   printf '%s %s\n' "$pct" "$epoch"
 }
 
-# An instant as an epoch. A plain integer already is one; an ISO instant is
-# handed to `date`, BSD spelling first because that is the shell this pack
-# promises to run on, GNU second. Fractional seconds are dropped: no consumer
-# here is measuring anything finer than a second.
+# A figure of the endpoint as a whole percent, or non-zero when it is not one.
+#
+# The endpoint answers a percent — "0-100", by the description its own client
+# ships with — in two places, a window's `utilization` and a row's `percent`, and
+# this is the one rule for both ([119]). Read as it is, with no upper bound: the
+# client documents usage running past a window's cap, and a figure above 100 is
+# the wall itself — refused, as it was, the window went unwatched and the run set
+# off exactly where it should stop. Rounded to the nearest percent, so 79.6 blocks
+# at a threshold of 80: the cautious side. Held under a million so that bash, which
+# compares it next, compares a number and not an overflow.
+#
+# Not a figure: null (empty here), a negative, a word, anything but a plain
+# decimal. Non-zero, and `budget_check` counts the window as not watched — never
+# as nothing used.
+budget__percent() {
+  LC_ALL=C awk -v u="${1:-}" 'BEGIN {
+    if (u !~ /^[0-9]+(\.[0-9]+)?$/) exit 1
+    p = int(u + 0.5)
+    if (p > 999999) p = 999999
+    printf "%d\n", p
+  }'
+}
+
+# An instant as an epoch. A plain integer already is one: the in-band event writes
+# its reset that way. The endpoint writes an ISO instant with microseconds and an
+# offset — `2026-12-08T18:00:00.308349+00:00` ([119]) — and `date` is handed what
+# BSD's `%z` reads: the fraction dropped, since no consumer here measures anything
+# finer than a second; the colon of the offset dropped; `Z` spelled `+0000`. BSD
+# first, because that is the shell this pack promises to run on, GNU second.
 #
 # Non-zero rather than a guess when neither form parses. A run that slept a
 # made-up span would be worse than one that stopped and said why.
@@ -317,10 +343,142 @@ budget__epoch() {
       return 0
       ;;
   esac
-  stamp="$(printf '%s' "$value" | sed 's/\.[0-9]*Z$/Z/')"
-  date -j -u -f '%Y-%m-%dT%H:%M:%SZ' "$stamp" +%s 2>/dev/null && return 0
+  stamp="$(printf '%s' "$value" | sed \
+    -e 's/\.[0-9]*\([Zz+-]\)/\1/' \
+    -e 's/[Zz]$/+0000/' \
+    -e 's/\([+-][0-9][0-9]\):\([0-9][0-9]\)$/\1\2/')"
+  date -j -u -f '%Y-%m-%dT%H:%M:%S%z' "$stamp" +%s 2>/dev/null && return 0
   date -u -d "$stamp" +%s 2>/dev/null && return 0
   return 1
+}
+
+# ── the limits of a model ────────────────────────────────────────────────────
+#
+# Besides its windows, the endpoint answers `limits[]`, and some of its rows are a
+# weekly limit of one model: on 08/12/2026, "Fable", drawn from a share of the
+# weekly allowance. The opus window this guard used to read, `seven_day_opus`, is
+# answered as null ([119]). A run at such a cap has every session refused, so
+# the rows this run spends are watched like `seven_day`, under `weekly_scoped` —
+# the endpoint's own word, and the name the scheduler prices.
+
+# The `limits` array of the payload, as JSON text, or non-zero when there is none.
+#
+# The rows nest an object (`scope.model`), which the window reader above cannot
+# follow, so they go through the pack's strict JSON reader — and `forge_json`
+# refuses a whole document over a single `\u` escape above ASCII. The rest of the
+# answer carries the server's prose (a billing disclaimer, plain ASCII on
+# 08/12), and a dash escaped in a sentence this pack never reads must not switch
+# the watch off. So only the array is handed over: what is strict is what is read.
+budget__limits() {
+  printf '%s' "${1:-}" | LC_ALL=C awk '
+    { doc = doc $0 "\n" }
+    END {
+      n = length(doc); depth = 0; colon = 0; key = ""; start = 0
+      for (i = 1; i <= n; i++) {
+        c = substr(doc, i, 1)
+        if (c == "\"") {
+          s = i
+          for (i++; i <= n; i++) {
+            c = substr(doc, i, 1)
+            if (c == "\\") i++
+            else if (c == "\"") break
+          }
+          if (depth == 1 && !colon) key = substr(doc, s + 1, i - s - 1)
+          continue
+        }
+        if (c == "{" || c == "[") {
+          if (depth == 1 && colon && key == "limits" && c == "[") start = i
+          depth++
+        } else if (c == "}" || c == "]") {
+          depth--
+          if (depth == 1 && start) { print substr(doc, start, i - start + 1); exit 0 }
+        } else if (depth == 1 && c == ":") {
+          colon = 1
+        } else if (depth == 1 && c == ",") {
+          colon = 0
+          key = ""
+        }
+      }
+      exit 1
+    }'
+}
+
+# Every per-model weekly limit of the payload, one per line, as
+# `<model>\t<used-percent> <reset-epoch>` — or `<model>\t-` when the row says no
+# figure this pack can read. Non-zero when there is no `limits` array to read.
+#
+# A row is one when its `kind` is `weekly_scoped` and it names a model: the
+# client's own rule, which says to "classify a row on this, never on a label" —
+# a `group` included.
+budget__scoped_rows() {
+  local limits flat row name percent reset pct epoch
+  limits="$(budget__limits "${1:-}")" || return 1
+  flat="$(printf '{"limits":%s}' "$limits" | forge_json 2>/dev/null)" || return 1
+  proc_lines "$(printf '%s\n' "$flat" | LC_ALL=C awk -F'\t' '
+    {
+      split($1, p, ".")
+      r = p[2] + 0
+      if (r > last) last = r
+      v[r, substr($1, length(p[1]) + length(p[2]) + 3)] = $2
+    }
+    END {
+      for (r = 0; r <= last; r++) {
+        if (v[r, "kind"] != "weekly_scoped" || v[r, "scope.model.display_name"] == "") continue
+        printf "%s\t%s\t%s\n", v[r, "scope.model.display_name"],
+          (v[r, "percent"] == "" ? "-" : v[r, "percent"]),
+          (v[r, "resets_at"] == "" ? "-" : v[r, "resets_at"])
+      }
+    }')"
+  for row in ${PROC_LINES[@]+"${PROC_LINES[@]}"}; do
+    proc_split $'\t' "$row" name percent reset
+    if pct="$(budget__percent "$percent")"; then
+      epoch="$(budget__epoch "$reset")" || epoch=''
+      printf '%s\t%s %s\n' "$name" "$pct" "$epoch"
+    else
+      printf '%s\t-\n' "$name"
+    fi
+  done
+}
+
+# Whether this run spends the limit of the model a row names. A name and not a
+# probe: `MODEL` is what the spawn passes, and the alias a project writes (`fable`,
+# `claude-fable-5-1`) is the only thing this pack sees before a session exists. A
+# row counts when its name, lower-cased, is in MODEL, lower-cased — which is also
+# what it cannot see: an alias that means a model without naming it.
+budget__spends() {
+  local name model
+  name="$(printf '%s' "${1:-}" | tr 'A-Z' 'a-z')"
+  [ -n "$name" ] || return 1
+  model="$(printf '%s' "${MODEL:-}" | tr 'A-Z' 'a-z')"
+  case "$model" in
+    *"$name"*) return 0 ;;
+  esac
+  return 1
+}
+
+# What this run watches on an answer of the endpoint, in the order of what each
+# wall costs, one per line: `<window>\t<label>\t<used-percent> <reset-epoch>`, with
+# `-` for a figure this pack could not read.
+#
+# A per-model row is this run's business only when this run spends it. Gating a
+# sonnet night on the Fable cap would be a refusal nobody could act on — and a row
+# it does spend is not watched less for being unreadable: it is said, as a window
+# would be. An answer whose `limits` cannot be read at all cannot say which rows
+# MODEL spends, and that is said too.
+budget__readings() {
+  local body="${1:-}" rows row name figure
+  printf 'seven_day\tseven_day\t%s\n' "$(budget__window "$body" seven_day || printf -)"
+  if rows="$(budget__scoped_rows "$body")"; then
+    proc_lines "$rows"
+    for row in ${PROC_LINES[@]+"${PROC_LINES[@]}"}; do
+      proc_split $'\t' "$row" name figure
+      budget__spends "$name" || continue
+      printf 'weekly_scoped\tweekly_scoped (%s)\t%s\n' "$name" "$figure"
+    done
+  else
+    printf 'weekly_scoped\tlimits[]\t-\n'
+  fi
+  printf 'five_hour\tfive_hour\t%s\n' "$(budget__window "$body" five_hour || printf -)"
 }
 
 # ── the in-band signal ───────────────────────────────────────────────────────
@@ -428,9 +586,9 @@ budget_refused_silence() {
 # The order the windows are asked in is the order of what they *cost*. A weekly
 # limit and a session window can both be over at once, and only one of the two
 # answers "what should this run do now": sleeping to the session window's reset
-# would wake up into the same wall.
+# would wake up into the same wall. A per-model weekly limit is a weekly limit.
 budget_check() {
-  local posture="${1:-}" force=0 name pct reset thresh seen=0 missing='' left
+  local posture="${1:-}" force=0 reading name label figure pct reset thresh seen=0 missing='' left
 
   RALPH_BUDGET_STATE=off
   RALPH_BUDGET_WINDOW=''
@@ -454,16 +612,12 @@ budget_check() {
 
   if budget__fetch "$force"; then
     RALPH_BUDGET_SOURCE=endpoint
-    for name in seven_day seven_day_opus five_hour; do
-      # The opus limit is only this run's business when this run is spending it.
-      # Gating a haiku night on a limit it does not touch would be a refusal
-      # nobody could act on.
-      if [ "$name" = seven_day_opus ] && ! budget__spends_opus; then
-        continue
-      fi
-      proc_split $' \t' "$(budget__window "$BUDGET__CACHE_BODY" "$name")" pct reset
-      if [ -z "${pct:-}" ]; then
-        missing="$missing $name"
+    proc_lines "$(budget__readings "$BUDGET__CACHE_BODY")"
+    for reading in ${PROC_LINES[@]+"${PROC_LINES[@]}"}; do
+      proc_split $'\t' "$reading" name label figure
+      proc_split $' \t' "$figure" pct reset
+      if [ -z "${pct:-}" ] || [ "$pct" = - ]; then
+        missing="$missing $label"
         continue
       fi
       seen=$((seen + 1))
@@ -493,7 +647,7 @@ budget_check() {
       RALPH_BUDGET_STATE=blocked
       RALPH_BUDGET_WINDOW="$name"
       RALPH_BUDGET_RESET="${reset:-}"
-      budget__log "$name is at ${pct}% of the subscription and this project stops at ${thresh}%"
+      budget__log "$label is at ${pct}% of the subscription and this project stops at ${thresh}%"
       return 1
     done
 
@@ -526,16 +680,6 @@ budget_check() {
   budget__say_once endpoint \
     "the usage endpoint could not be read ($USAGE_URL) — this run is flying on the in-band signal alone, which only ever arrives after a session has already started"
   return 0
-}
-
-# Whether this run is spending the opus limit at all. A name and not a probe:
-# `MODEL` is what the spawn passes, and the alias a project writes (`opus`,
-# `claude-opus-5`) is the only thing this pack sees before a session exists.
-budget__spends_opus() {
-  case "$(printf '%s' "${MODEL:-}" | tr 'A-Z' 'a-z')" in
-    *opus*) return 0 ;;
-  esac
-  return 1
 }
 
 # ── waiting it out ───────────────────────────────────────────────────────────

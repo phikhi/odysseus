@@ -6,11 +6,11 @@
 
 **Write-surface:** celle de [119], qui le livre
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 **Absorbé par [119]** (tri du 08/12/2026, décision de Philippe) : **ne se livre pas seul.** Son AC est un AC de [119] (« *[120] : le test opt-in tourne* »), livré dans la même branche ; la session qui livre [119] passe ce ticket à `resolved` avec le même merge. Raison : réparé seul, le test rougirait sur l'endpoint réel (il exige `seven_day_opus`, que la vraie réponse met à `null`), et réparé après, [119] n'aurait que la sonde hors harnais pour preuve « run réel ».
 
-- [ ] Voir [119], AC « *[120] : le test opt-in tourne* ». Ce que la mesure exigeait déjà : lancé comme documenté avec une commande de jeton valide, le test **atteint** l'endpoint (une requête partie, un corps lu), au lieu de sauter. Un test opt-in qui saute alors que l'opt-in est donné est une faute visible, pas un skip.
+- [x] Voir [119], AC « *[120] : le test opt-in tourne* ». Ce que la mesure exigeait déjà : lancé comme documenté avec une commande de jeton valide, le test **atteint** l'endpoint (une requête partie, un corps lu), au lieu de sauter. Un test opt-in qui saute alors que l'opt-in est donné est une faute visible, pas un skip.
 
 ## Comments
 
