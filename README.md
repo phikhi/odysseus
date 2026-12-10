@@ -70,13 +70,24 @@ Il **pose des questions**, et c'est la moitié de son travail. `FEATURE`,
 de défaut sûr : un `TEST_CMD="true"` passe tous les contrôles automatiques du pack et rend
 le gate vert sans rien prouver, et aucun code de retour ne peut attraper ça. Hors
 terminal (`--yes`, un CI), ces valeurs doivent être écrites sur la ligne de
-commande — une absente est un refus, jamais un défaut.
+commande — une absente est un refus, jamais un défaut. Un `TEST_CMD`, un
+`RUN_CMD` ou un `VISUAL_CMD` écrit comme un no-op (`true`, `:`, `exit 0`…) est
+refusé aussi : c'est l'orthographe qui est reconnue, pas la propriété.
+
+Le gate de valeur terminal exige `RUN_CMD` (la commande qui joue la feature de
+bout en bout) et `VISUAL_REAL_ASSETS=1` ; `VISUAL_CMD` est facultatif — une CLI,
+une bibliothèque ou un service sans rien à rendre le laisse vide. Les deux
+commandes tournent l'une **après** l'autre, jamais ensemble : `VISUAL_CMD` ne
+démarre qu'une fois `RUN_CMD` arrêté. Une configuration sans `RUN_CMD` ou sans
+`VISUAL_REAL_ASSETS=1` s'installe quand même (code 0), mais l'installeur dit, avec
+la phrase même du gate, qu'aucune feature ne fermera dessus : un run livrerait
+tous ses tickets puis sortirait en 4.
 
 ```bash
 # Non interactif, la même chose
 FEATURE=ma-feature TEST_CMD="npm test" TYPECHECK_CMD="tsc --noEmit" \
-  LANG_ARTIFACT=fr LANG_CHECK=on SCHEDULER=auto VISUAL_REAL_ASSETS=0 \
-  RUN_CMD= VISUAL_CMD= WORKTREE_PROVISION= \
+  LANG_ARTIFACT=fr LANG_CHECK=on SCHEDULER=auto VISUAL_REAL_ASSETS=1 \
+  RUN_CMD="npm run demo" VISUAL_CMD= WORKTREE_PROVISION= \
   bash /chemin/vers/odysseus/init.sh --yes --target .
 
 $EDITOR .claude/ralph.config.sh                  # le reste se règle ici

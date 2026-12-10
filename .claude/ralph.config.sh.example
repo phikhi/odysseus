@@ -430,27 +430,43 @@ RECEIPT_BASE="${RECEIPT_BASE:-}"
 #
 # The gate that runs **once**, when the frontier is empty and every ticket of this
 # feature has been delivered, before the run reports a finished night. A fresh
-# session walks the user flow of `.scratch/<feature>/spec.md` against what the two
+# session walks the user flow of `.scratch/<feature>/spec.md` against what the
 # commands below actually answered, and the whole of it is written to
 # `docs/playthroughs/<feature>.md`. That document is a **condition of closing**:
 # no green playthrough, no successful exit ([11]).
 #
-# Forced confirmation, and this is what the phrase costs: with the three keys
-# below unset, a feature cannot be closed at all. The run grinds every ticket,
-# says why it cannot conclude, opens one ticket for a human, and exits 4. That is
-# deliberate and it is the same rule as an empty `TEST_CMD` — green has to be
-# earned, and a value gate nobody wired up must not be indistinguishable from one
-# everything passes.
+# Forced confirmation, and this is what the phrase costs: without a `RUN_CMD` and
+# `VISUAL_REAL_ASSETS=1`, a feature cannot be closed at all. The run grinds every
+# ticket, says why it cannot conclude, opens one ticket for a human, and exits 4.
+# That is deliberate and it is the same rule as an empty `TEST_CMD` — green has to
+# be earned, and a value gate nobody wired up must not be indistinguishable from
+# one everything passes. `VISUAL_CMD` is optional ([123]): a command-line tool, a
+# library or a service with nothing to render plays its feature through `RUN_CMD`
+# alone. The installer says, at install time, when the configuration it wrote
+# cannot close a feature — in the gate's own words, and without refusing it.
 #
-# Both commands are bounded by `GATE_TIMEOUT`, which is per phase. A `RUN_CMD`
-# that starts a server and never returns is the normal case: it is stopped at the
-# deadline, its transcript is kept, and being stopped is not counted as a failure.
+# **One after the other, never together.** `RUN_CMD` runs first, until it returns
+# or until `GATE_TIMEOUT` (per phase) stops it; everything it started is taken down
+# with it; only then does `VISUAL_CMD` begin. Each command stands on its own: a
+# `VISUAL_CMD` that needs a server starts it itself, because the one `RUN_CMD`
+# started is gone by then (measured: a `curl` on its port is refused). A `RUN_CMD`
+# still running at the deadline is stopped, not failed — its transcript is kept,
+# and being stopped is not counted against it.
+#
+# A server stopped at the deadline loses what it had not written yet. Python, for
+# one, buffers its output when it is not writing to a terminal, and a stopped
+# `python3 -m http.server` hands the judge an empty transcript (measured): run it
+# as `python3 -u`, or with `PYTHONUNBUFFERED=1`.
 
-# Command that renders the visible surface for the fidelity/visual check.
+# Optional: a visual check of the same feature — a screenshot, a rendered page —
+# for a project with something to render. Empty runs nothing, and says so in the
+# playthrough. A no-op spelling (`true`, `:`) is refused by the installer, as it is
+# for `TEST_CMD`.
 VISUAL_CMD="${VISUAL_CMD:-}"
 
-# 1 = VISUAL_CMD runs against real assets (real data, real build), not mocks.
-# The value gate only counts a playthrough run on real assets.
+# 1 = the commands this project declared — `RUN_CMD`, and `VISUAL_CMD` when there
+# is one — run against real assets (real data, real build), not mocks. The value
+# gate only counts a playthrough run on real assets.
 #
 # Nothing in this pack can check that claim, and it is in
 # `docs/frontiere-de-confiance.md` under that name. What the pack holds is the
@@ -459,7 +475,9 @@ VISUAL_CMD="${VISUAL_CMD:-}"
 # switched off.
 VISUAL_REAL_ASSETS="${VISUAL_REAL_ASSETS:-0}"
 
-# Command that starts the feature end to end for the terminal playthrough.
+# Required to close a feature: the command that plays it end to end for the
+# terminal playthrough — the program a user would run, the server a user would
+# reach. A no-op spelling is refused by the installer.
 RUN_CMD="${RUN_CMD:-}"
 
 # Max times a red playthrough may re-inject a wiring ticket before escalating.

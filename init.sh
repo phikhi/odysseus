@@ -411,11 +411,41 @@ init__forced_required() {
 # WORKTREE_PROVISION ships empty on purpose ([13]), and a project with a `.env` or
 # a `node_modules` that never heard the question watches its first gate go red for
 # a reason that has nothing to do with the ticket. RUN_CMD and VISUAL_CMD ship
-# empty too, and with both empty the terminal value gate refuses before spending a
-# session, opens a ticket on the human sink and the run exits 4 — every night,
-# with all the work done and the feature never closed ([11]).
+# empty too, and they are not the same trade ([123]). VISUAL_CMD is optional for
+# good: a project with nothing to render plays its feature through RUN_CMD alone.
+# RUN_CMD is required by the terminal value gate — empty, it refuses before
+# spending a session, opens a ticket on the human sink and the run exits 4, every
+# night, with all the work done and the feature never closed ([11]). It is still
+# an answer here, because installing first and wiring the command later is
+# allowed; `init_validate` says what that configuration will not do, in the gate's
+# own words.
 init__forced_optional() {
   printf '%s\n' RUN_CMD VISUAL_CMD WORKTREE_PROVISION
+}
+
+# The command keys whose answer is refused when it is spelt as a no-op ([123]):
+# the objective gate's suite, and the value gate's two commands.
+init__noop_refused() {
+  printf '%s\n' TEST_CMD RUN_CMD VISUAL_CMD
+}
+
+# The spelling of a no-op, one definition for every key above. Empty is not one of
+# them: an empty VISUAL_CMD is an answer, and an empty TEST_CMD or RUN_CMD is
+# refused or warned about elsewhere, for what it is.
+init__is_noop() {
+  case "$1" in
+    true | : | 'exit 0' | /bin/true | /usr/bin/true) return 0 ;;
+  esac
+  return 1
+}
+
+# What a no-op costs, per key: the same refusal, said about the gate it fools.
+init__noop_cost() {
+  case "$1" in
+    TEST_CMD) printf '%s' 'the gate would be green on every iteration without running anything' ;;
+    RUN_CMD) printf '%s' 'the value gate would replay this feature on a command that plays nothing, and close it on a transcript that says nothing' ;;
+    VISUAL_CMD) printf '%s' 'the value gate would be handed a visual check that showed nothing under exit 0 — leave it empty if this project has nothing to render' ;;
+  esac
 }
 
 init__is_tty() {
@@ -502,9 +532,9 @@ init_confirmations() {
   init__ask LANG_ARTIFACT "The language of this project's durable prose. The pack has word lists for six (en fr es de it pt); a project outside them is refused at startup unless LANG_CHECK=off, and it repeats that at every iteration." || true
   init__ask LANG_CHECK "The objective language gate: on or off. This is the one key whose misreading switches a check off in silence, which is why it is confirmed." || true
   init__ask SCHEDULER "How a one-shot successor is queued at a weekly reset: auto | at | systemd-run | none. \`none\` is a legitimate declaration — this machine has no scheduler — and nothing downstream disputes it, which is exactly why an unintended one has to be caught here: one night in two would stop for good, looking like a run that had armed a successor ([09])." || true
-  init__ask RUN_CMD "How this feature is run end to end, for the terminal value gate. Empty is allowed and has a price: with RUN_CMD and VISUAL_CMD both empty the value gate refuses before spending a session, opens a ticket on the human sink and the run exits 4 — every night, with all the work done and the feature never closed ([11])." || true
-  init__ask VISUAL_CMD "The visual check of the same gate. Same trade as above." || true
-  init__ask VISUAL_REAL_ASSETS "1 if the two commands above run against this project's real assets, 0 otherwise. Nothing in this pack verifies that claim; it is a statement the project makes about its own commands." || true
+  init__ask RUN_CMD "How this feature is played end to end, for the terminal value gate — the one command that gate requires. Empty is allowed and has a price: the value gate refuses before spending a session, opens a ticket on the human sink and the run exits 4 — every night, with all the work done and the feature never closed ([11]). It runs until it returns or until GATE_TIMEOUT stops it; a server stopped there loses what it had not written yet (python: \`python3 -u\`)." || true
+  init__ask VISUAL_CMD "An optional visual check, for a project with something to render; empty is a complete answer. It runs after RUN_CMD has been stopped, never alongside it: a VISUAL_CMD that needs a server starts its own." || true
+  init__ask VISUAL_REAL_ASSETS "1 if the commands declared above (RUN_CMD, and VISUAL_CMD when there is one) run against this project's real assets, 0 otherwise. Nothing in this pack verifies that claim; it is a statement the project makes about its own commands, and without it no feature closes." || true
   init__ask WORKTREE_PROVISION "What a fresh iteration worktree needs and a commit does not carry — a .env, a node_modules, a virtualenv — one path per line. Empty on purpose, and asked rather than defaulted ([13])." || true
 
   for key in $(init__forced_required); do
@@ -517,12 +547,15 @@ init_confirmations() {
   # the spelling of a no-op and not the property of being one: a TEST_CMD of `make
   # test` behind an empty target passes here and proves nothing, and no check
   # written anywhere could tell. The confirmation above is the control; this is a
-  # courtesy.
-  case "$(init__answer_of TEST_CMD)" in
-    true | : | 'exit 0' | /bin/true | /usr/bin/true)
-      INIT_DIE_CODE=3 init__die "TEST_CMD is \"$(init__answer_of TEST_CMD)\", which is a no-op: the gate would be green on every iteration without running anything. This catches the spelling and not the property — a suite that proves nothing under another name passes here — which is why the value is confirmed out loud rather than pattern-matched"
-      ;;
-  esac
+  # courtesy. One spelling for every command it is asked of ([123]): the value
+  # gate's two are the workaround a project reaches for when it wants a feature
+  # closed and has nothing to show. An empty VISUAL_CMD is not a no-op — it is how
+  # a project says it has no visual check, and nothing runs in its place.
+  for key in $(init__noop_refused); do
+    value="$(init__answer_of "$key")"
+    init__is_noop "$value" || continue
+    INIT_DIE_CODE=3 init__die "$key is \"$value\", which is a no-op: $(init__noop_cost "$key"). This catches the spelling and not the property — a command that proves nothing under another name passes here — which is why the value is confirmed out loud rather than pattern-matched"
+  done
 
   # [50]: a GUARDED_PATHS written wide is the one value that turns the whole
   # ignored zone into something the durable commit puts in the project's history,
@@ -1050,10 +1083,19 @@ init_validate() {
 
   if [ "$rc" != 0 ]; then
     init__warn "the refusals above are what \`loop.sh\` would exit 2 on. The pack is installed; edit .claude/ralph.config.sh and run this again"
-    return 1
+  else
+    init__say "every refusal \`loop.sh\` checks at startup passes on this project"
   fi
-  init__say "every refusal \`loop.sh\` checks at startup passes on this project"
-  return 0
+
+  # Not a refusal: the run starts on this configuration and delivers every ticket
+  # ([123]). But the terminal value gate will refuse it after the last one, and
+  # that is known now, while a human is here — asked of the gate's own public
+  # definition, so the installer cannot say a rule the gate does not hold. The
+  # exit code is unchanged: installing first and wiring the commands later is
+  # allowed.
+  playthrough_closable ||
+    init__warn "no feature can be closed on this configuration, and a run only says so after its last ticket: $PLAYTHROUGH_UNCLOSABLE"
+  return "$rc"
 }
 
 # ── the sweep ────────────────────────────────────────────────────────────────

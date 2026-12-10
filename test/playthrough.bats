@@ -386,17 +386,140 @@ FAKE
   assert_file_contains "$(playthrough_file)" "VISUAL_REAL_ASSETS"
 }
 
-@test "an unconfigured value gate names every key it is missing" {
+@test "an unconfigured value gate names every key it is missing, and VISUAL_CMD is not one" {
+  # [123]: `VISUAL_CMD` is optional, so a configuration with nothing in it is
+  # missing exactly the two keys that are not, and the list says those two. The
+  # list as a whole, because a gate that asked for `VISUAL_CMD` again would still
+  # name the other two.
   use_tickets 01-alpha
   set_config RUN_CMD ""
   set_config VISUAL_CMD ""
+  set_config VISUAL_REAL_ASSETS 0
 
   run_loop
   assert_failure
   assert_equal "$status" "4"
-  assert_output_contains "RUN_CMD"
-  assert_output_contains "VISUAL_CMD"
+  assert_output_contains "— RUN_CMD VISUAL_REAL_ASSETS is missing"
+  assert_equal "$(playthrough_call_count)" "0"
   assert_equal "$(stub_call_count run)" "0"
+}
+
+@test "a feature played through by RUN_CMD alone closes: VISUAL_CMD is optional" {
+  # [123], measured on a real run (09/12/2026, a command-line tool with nothing to
+  # render): the installer called `VISUAL_CMD` optional, the gate required it, and
+  # a night that delivered three tickets green ended on "VISUAL_CMD is missing",
+  # exit 4, with no session spent on the playthrough at all.
+  use_tickets 01-alpha
+  set_config VISUAL_CMD ""
+  printf 'the demo printed alpha and beta\n' >"$SHIM_STATE/stub-run.out"
+
+  run_loop
+  assert_success
+  loop_output="$output"
+
+  assert_equal "$(playthrough_call_count)" "1"
+  assert_equal "$(stub_call_count run)" "1"
+  assert_file_contains "$(playthrough_file)" "**Verdict:** pass"
+  assert_file_contains "$(playthrough_file)" "the demo printed alpha and beta"
+  assert_file_contains "$FEATURE_DIR/run.log" "playthrough-green"
+
+  output="$loop_output"
+  refute_output_contains "is missing"
+}
+
+@test "a VISUAL_CMD left empty runs nothing, and the judge and the document are told so" {
+  # Not handed to the shell as an empty command: `bash -c ''` exits 0 with nothing
+  # to say, and "exit 0" over an empty transcript reads like a check that ran and
+  # found nothing to show. The status is `-`, the one a command that never ran
+  # gets everywhere else in this module.
+  use_tickets 01-alpha
+  set_config VISUAL_CMD ""
+
+  run_loop
+  assert_success
+
+  assert_equal "$(stub_call_count visual)" "0"
+  assert_file_contains "$(playthrough_file)" \
+    "### VISUAL_CMD — not declared by this project — exit -"
+  run bash -c "printf '%s' \"\$(cat \"\$1\")\"" _ "$SHIM_STATE/claude.calls/2/stdin"
+  assert_output_contains "### VISUAL_CMD — not declared by this project — exit -"
+}
+
+@test "a value gate with no RUN_CMD closes nothing, whatever VISUAL_CMD would have shown" {
+  # The other half of the rule: `RUN_CMD` is how a project plays its feature end
+  # to end, and a project without one has no flow for anybody to replay.
+  use_tickets 01-alpha
+  set_config RUN_CMD ""
+
+  run_loop
+  assert_failure
+  assert_equal "$status" "4"
+  loop_output="$output"
+
+  # Refused before anything is spent: no session, and neither command run.
+  assert_equal "$(playthrough_call_count)" "0"
+  assert_equal "$(stub_call_count run)" "0"
+  assert_equal "$(stub_call_count visual)" "0"
+
+  # The sentence is the public definition's, the one the installer prints too.
+  pack_run 'playthrough_closable && exit 1; printf "%s" "$PLAYTHROUGH_UNCLOSABLE"'
+  assert_success
+  sentence="$output"
+  [ -n "$sentence" ] || fail "the public definition refused with no sentence"
+
+  output="$loop_output"
+  assert_output_contains "— RUN_CMD is missing"
+  assert_output_contains "$sentence"
+  assert_file_contains "$(playthrough_file)" "— RUN_CMD is missing"
+}
+
+@test "VISUAL_CMD runs once RUN_CMD has been stopped, so a server RUN_CMD started is gone" {
+  # [123], measured at its triage (`sondes/triage-123/q1`): the two commands run
+  # one after the other and never together. `RUN_CMD` is stopped at its deadline
+  # and its process group swept before `VISUAL_CMD` begins, so a `VISUAL_CMD` that
+  # asks the server `RUN_CMD` started finds the port closed. Said to the project
+  # in the configuration and to the judge in its prompt, and held here: a server
+  # that records its pid and waits, and a visual check that asks whether it lives.
+  use_tickets 01-alpha
+  set_config GATE_TIMEOUT 3
+  printf '%s\n' '#!/usr/bin/env bash' \
+    'printf "%s\n" "$$" >"$RALPH_SHIM_STATE/server.pid"' \
+    'printf "listening\n"' \
+    'exec sleep 120' >"$SHIM_STATE/server.sh"
+  # It waits for the pid rather than reading it once: what is measured is whether
+  # the server is alive, not which of the two commands the scheduler started
+  # first.
+  printf '%s\n' '#!/usr/bin/env bash' \
+    'i=0' \
+    'while [ ! -s "$RALPH_SHIM_STATE/server.pid" ] && [ "$i" -lt 100 ]; do' \
+    '  sleep 0.1' \
+    '  i=$((i + 1))' \
+    'done' \
+    'pid="$(cat "$RALPH_SHIM_STATE/server.pid" 2>/dev/null)" || pid=""' \
+    'if [ -z "$pid" ]; then' \
+    '  printf "probe: no server was ever started\n"' \
+    'elif kill -0 "$pid" 2>/dev/null; then' \
+    '  printf "probe: the server was still up\n"' \
+    'else' \
+    '  printf "probe: the server was already gone\n"' \
+    'fi' >"$SHIM_STATE/probe.sh"
+  set_config RUN_CMD 'bash "$RALPH_SHIM_STATE/server.sh"'
+  set_config VISUAL_CMD 'bash "$RALPH_SHIM_STATE/probe.sh"'
+
+  run_loop
+  assert_success
+
+  # Gone by the time the second command looked, because it had been stopped at
+  # the deadline — and that deadline is what took it down, not the server itself.
+  refute_file_contains "$(playthrough_file)" "probe: the server was still up"
+  assert_file_contains "$(playthrough_file)" "probe: the server was already gone"
+  assert_file_contains "$(playthrough_file)" "listening"
+  assert_file_contains "$(playthrough_file)" "— exit 143"
+
+  # And the judge reads it as the order, not as a wiring hole: a connection
+  # refused in that transcript is what this gate did, not what the feature does.
+  run bash -c "printf '%s' \"\$(cat \"\$1\")\"" _ "$SHIM_STATE/claude.calls/2/stdin"
+  assert_output_contains "They ran one after the other, never together: VISUAL_CMD began only after"
 }
 
 @test "a green verdict nobody can read tomorrow does not close the feature" {

@@ -113,6 +113,54 @@ fake_pack_source() {
   assert_output_contains "what \`loop.sh\` would exit 2 on"
 }
 
+# The sentence the terminal value gate renders for the configuration deposited in
+# the target, asked of that pack's own public definition and never retyped here: a
+# copy of it in this file is the second definition [123] exists to remove.
+deposited_unclosable() {
+  run env RALPH_CONFIG="$TARGET/.claude/ralph.config.sh" bash -c '
+    set -euo pipefail
+    RALPH_DIR="$1"
+    export RALPH_DIR
+    . "$RALPH_CONFIG"
+    for lib in "$RALPH_DIR"/lib/*.sh; do
+      . "$lib"
+    done
+    playthrough_closable && exit 1
+    printf "%s" "$PLAYTHROUGH_UNCLOSABLE"
+  ' _ "$TARGET/.claude"
+}
+
+@test "a configuration on which no feature can close is said at install time, and installed all the same" {
+  # [123]. Measured on a real run: the installer said every refusal passed, and the
+  # night delivered every ticket green and exited 4 on a value gate it could never
+  # have satisfied. Not a refusal — installing first and wiring the commands later
+  # is allowed — but a fact known at install time, said while a human is there.
+  I_RUN_CMD= run_init
+  assert_success
+  installed="$output"
+
+  deposited_unclosable
+  assert_success
+  sentence="$output"
+  [ -n "$sentence" ] || fail "the deposited pack refused this configuration with no sentence"
+
+  output="$installed"
+  assert_output_contains "$sentence"
+  assert_output_contains "every refusal \`loop.sh\` checks at startup passes on this project"
+  assert_file_exists "$TARGET/.claude/loop.sh"
+}
+
+@test "RUN_CMD without VISUAL_CMD is a configuration that closes, and the installer says nothing of it" {
+  # The configuration of the real run that found [123]: a command-line tool with a
+  # way to play its feature and nothing to render. Empty is an answer for
+  # `VISUAL_CMD`, and it is not one a human has to be warned about.
+  I_VISUAL_CMD= run_init
+  assert_success
+  refute_output_contains "no feature can be closed"
+  assert_output_contains "every refusal \`loop.sh\` checks at startup passes on this project"
+  assert_file_exists "$TARGET/.claude/loop.sh"
+}
+
 @test "the set of refusals is derived from loop.sh and not retyped" {
   # Both sides derive; only the derivations are compared. A copy of the list in
   # this file would be [28]'s defect one directory further out — and the list has
@@ -527,6 +575,25 @@ claude_tracker_paragraph() {
   I_TEST_CMD="true" run_init
   assert_failure 3
   assert_output_contains "which is a no-op"
+  assert_output_contains "catches the spelling and not the property"
+  refute_file_exists "$TARGET/.claude/loop.sh"
+}
+
+@test "a RUN_CMD that is a no-op is refused the same way, and says what it does not catch" {
+  # [123]: the value gate's commands are the workaround a project reaches for when
+  # it wants a feature closed and has nothing to show — the green that proves
+  # nothing, one gate further up.
+  I_RUN_CMD="true" run_init
+  assert_failure 3
+  assert_output_contains 'RUN_CMD is "true"'
+  assert_output_contains "catches the spelling and not the property"
+  refute_file_exists "$TARGET/.claude/loop.sh"
+}
+
+@test "a VISUAL_CMD that is a no-op is refused too, where an empty one is an answer" {
+  I_VISUAL_CMD=":" run_init
+  assert_failure 3
+  assert_output_contains 'VISUAL_CMD is ":"'
   assert_output_contains "catches the spelling and not the property"
   refute_file_exists "$TARGET/.claude/loop.sh"
 }

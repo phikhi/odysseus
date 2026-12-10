@@ -4921,7 +4921,7 @@ mutation "11 the feature is judged without ever being run" "$PLAYTHROUGH" \
   test/playthrough.bats "the material half really runs"
 
 mutation "11 a project that never claimed real assets closes features all the same" "$PLAYTHROUGH" \
-  's/  \[ "\$\{VISUAL_REAL_ASSETS:-0\}" = 1 \] \|\| missing="\$missing VISUAL_REAL_ASSETS"\n//' \
+  's/  \[ "\$\{VISUAL_REAL_ASSETS:-0\}" = 1 \] \|\|\n    PLAYTHROUGH_UNCLOSABLE_KEYS="\$PLAYTHROUGH_UNCLOSABLE_KEYS VISUAL_REAL_ASSETS"\n//' \
   test/playthrough.bats "has not claimed real assets"
 
 # The model half: read-only, and silent means red.
@@ -8830,6 +8830,58 @@ mutation "120 the harness unsets the real test's token before taking it" "$HARNE
 mutation "120 the real test's token line runs under the harness's HOME" "$HARNESS" \
   's/  RALPH_TEST_HOST_HOME="\$HOME"\n/  RALPH_TEST_HOST_HOME="\$RALPH_PACK_ROOT"\n/' \
   test/smoke.bats "token command of the real-endpoint test"
+
+# ── [123] the value gate's rule, said once, and read by the gate and the installer ──
+#
+# Until [123] the gate required `VISUAL_CMD` and the installer called it optional,
+# and nothing noticed: no test covered `RUN_CMD` set with `VISUAL_CMD` empty, and
+# no entry here aimed at the `VISUAL_CMD` clause. Each rule below now has one line
+# that carries it and one test that reads it — the rule in `playthrough_closable`,
+# the guard that runs no empty `VISUAL_CMD`, the order the judge is told, the
+# installer reading the gate's definition and not a copy, and the no-op spelling
+# per key.
+
+mutation "123 a configuration with no RUN_CMD closes features all the same" "$PLAYTHROUGH" \
+  's/  \[ -n "\$\{RUN_CMD:-\}" \] \|\|\n    PLAYTHROUGH_UNCLOSABLE_KEYS="\$PLAYTHROUGH_UNCLOSABLE_KEYS RUN_CMD"\n//' \
+  test/playthrough.bats "no RUN_CMD closes nothing"
+
+# An insertion and not a deletion: the defect [123] fixed was a clause too many.
+mutation "123 the value gate requires VISUAL_CMD again" "$PLAYTHROUGH" \
+  's/    PLAYTHROUGH_UNCLOSABLE_KEYS="\$PLAYTHROUGH_UNCLOSABLE_KEYS RUN_CMD"\n/    PLAYTHROUGH_UNCLOSABLE_KEYS="\$PLAYTHROUGH_UNCLOSABLE_KEYS RUN_CMD"\n  [ -n "\$\{VISUAL_CMD:-\}" ] ||\n    PLAYTHROUGH_UNCLOSABLE_KEYS="\$PLAYTHROUGH_UNCLOSABLE_KEYS VISUAL_CMD"\n/' \
+  test/playthrough.bats "RUN_CMD alone closes"
+
+mutation "123 an empty VISUAL_CMD is handed to the shell all the same" "$PLAYTHROUGH" \
+  's/  if \[ -n "\$\{VISUAL_CMD:-\}" \]; then\n    playthrough__bounded "\$dir\/visual.out"/  if true; then\n    playthrough__bounded "\$dir\/visual.out"/' \
+  test/playthrough.bats "VISUAL_CMD left empty runs nothing"
+
+# The order is held, not changed: this is the one-line edit that makes the two
+# commands run together — `RUN_CMD` sent to the background, `VISUAL_CMD` started
+# while its server still listens.
+mutation "123 the two commands run together" "$PLAYTHROUGH" \
+  's/    "the project.s run command" \|\| runrc=\$\?\n/    "the project\x27s run command" \&\n/' \
+  test/playthrough.bats "a server RUN_CMD started is gone"
+
+mutation "123 the judge is not told the order the commands ran in" "$PLAYTHROUGH" \
+  's/    \x27They ran one after the other, never together: VISUAL_CMD began only after\x27 \\\n    \x27RUN_CMD had been stopped and everything it started taken down. A VISUAL_CMD\x27 \\\n    \x27that could not reach a server RUN_CMD started found it already gone — that is\x27 \\\n    \x27the order this loop runs them in, not a hole in the feature.\x27\n/    \x27\x27\n/' \
+  test/playthrough.bats "a server RUN_CMD started is gone"
+
+mutation "123 the installer never asks the gate's definition" "$INIT" \
+  's/  playthrough_closable \|\|\n    init__warn "no feature can be closed on this configuration[^\n]*\n//' \
+  test/install.bats "no feature can close is said"
+
+# The witness that the test reads the gate and not a sentence: the installer saying
+# the gate's sentence as it stood before [123], frozen.
+mutation "123 the installer says a frozen sentence instead of the gate's" "$INIT" \
+  's/  playthrough_closable \|\|\n    init__warn "no feature can be closed on this configuration[^\n]*\n/  init__warn "no feature can be closed on this configuration, and a run only says so after its last ticket: the feature cannot be closed by anything this loop can measure — RUN_CMD is missing. RUN_CMD and VISUAL_CMD are how this project starts its feature and renders it; VISUAL_REAL_ASSETS=1 is the project saying out loud that they run against real assets, which nothing here can check and which is the whole of what makes a playthrough worth persisting; spec.md is the user flow being replayed. Until they are there, every green iteration of this feature is green on its own tests and on nothing else"\n/' \
+  test/install.bats "no feature can close is said"
+
+mutation "123 a RUN_CMD that is a no-op is installed without a word" "$INIT" \
+  's/ TEST_CMD RUN_CMD VISUAL_CMD\n/ TEST_CMD VISUAL_CMD\n/' \
+  test/install.bats "RUN_CMD that is a no-op"
+
+mutation "123 a VISUAL_CMD that is a no-op is installed without a word" "$INIT" \
+  's/ TEST_CMD RUN_CMD VISUAL_CMD\n/ TEST_CMD RUN_CMD\n/' \
+  test/install.bats "VISUAL_CMD that is a no-op"
 
 # ── the canary ───────────────────────────────────────────────────────────────
 

@@ -61,13 +61,16 @@
 #
 # What that leaves unheld is written here rather than discovered. "The flow was
 # replayed on real assets" is **not** a measurement: `VISUAL_REAL_ASSETS` is a
-# claim a project makes about its own command, and nothing in this pack can check
-# it. What the pack holds is the rest — that the commands ran, on the tree named
-# in the artefact, with the exit codes and the transcripts it carries — and that a
-# project which has not made that claim **cannot close a feature at all**. That is
-# the "forced confirmation" the configuration announces, and it is the same shape
-# as an unconfigured `TEST_CMD`: green has to be earned, so a value gate nobody
-# wired up must not be indistinguishable from one everything passes.
+# claim a project makes about the commands it declared, and nothing in this pack
+# can check it. What the pack holds is the rest — that the commands ran, on the
+# tree named in the artefact, with the exit codes and the transcripts it carries —
+# and that a project which has not declared a `RUN_CMD` and made that claim
+# **cannot close a feature at all** (`playthrough_closable`). That is the "forced
+# confirmation" the configuration announces, and it is the same shape as an
+# unconfigured `TEST_CMD`: green has to be earned, so a value gate nobody wired up
+# must not be indistinguishable from one everything passes. `VISUAL_CMD` is not
+# part of it ([123]): a project with nothing to render — a command-line tool, a
+# library, a service — plays its feature through `RUN_CMD` alone.
 #
 # ── what a red playthrough does ──────────────────────────────────────────────
 #
@@ -399,6 +402,13 @@ playthrough__transcript() {
   printf '%s\n' "$1"
 }
 
+# What the prompt and the document print in place of a `VISUAL_CMD` this project
+# did not declare ([123]), in the same words for both readers. Not an empty
+# transcript under `exit 0`, which is what handing the shell an empty command
+# produced, and which reads like a check that ran and had nothing to show.
+PLAYTHROUGH_UNDECLARED='not declared by this project'
+PLAYTHROUGH_UNDECLARED_WHY='Nothing was run in its place. A visual check is optional; RUN_CMD is the command that plays this feature through.'
+
 # ── the prompt ───────────────────────────────────────────────────────────────
 #
 # Single-quoted prose throughout, and every value arrives as an argument of its own
@@ -448,16 +458,26 @@ playthrough__prompt() {
     'These are the commands this project declared for its value gate. The loop ran' \
     'them, just now, in the working tree above. Their output is evidence, not a' \
     'verdict: a command that was still running when its deadline expired was stopped' \
-    'on purpose — that is what a server does, and it is not a failure by itself.'
+    'on purpose — that is what a server does, and it is not a failure by itself.' \
+    '' \
+    'They ran one after the other, never together: VISUAL_CMD began only after' \
+    'RUN_CMD had been stopped and everything it started taken down. A VISUAL_CMD' \
+    'that could not reach a server RUN_CMD started found it already gone — that is' \
+    'the order this loop runs them in, not a hole in the feature.'
 
   printf '\n### RUN_CMD — `%s` — exit %s\n\n' "${RUN_CMD:-}" "$runrc"
   printf '```\n'
   playthrough__transcript "$runout"
   printf '```\n'
-  printf '\n### VISUAL_CMD — `%s` — exit %s\n\n' "${VISUAL_CMD:-}" "$visrc"
-  printf '```\n'
-  playthrough__transcript "$visout"
-  printf '```\n'
+  if [ -n "${VISUAL_CMD:-}" ]; then
+    printf '\n### VISUAL_CMD — `%s` — exit %s\n\n' "$VISUAL_CMD" "$visrc"
+    printf '```\n'
+    playthrough__transcript "$visout"
+    printf '```\n'
+  else
+    printf '\n### VISUAL_CMD — %s — exit %s\n\n%s\n' "$PLAYTHROUGH_UNDECLARED" \
+      "$visrc" "$PLAYTHROUGH_UNDECLARED_WHY"
+  fi
 
   printf '%s\n' \
     '' \
@@ -790,13 +810,18 @@ playthrough__write() {
     printf '```\n'
     playthrough__transcript "$runout"
     printf '```\n\n'
-    printf '### VISUAL_CMD — `%s` — exit %s\n\n' "${VISUAL_CMD:-(unset)}" "$visrc"
-    printf '```\n'
-    playthrough__transcript "$visout"
-    printf '```\n\n'
+    if [ -n "${VISUAL_CMD:-}" ]; then
+      printf '### VISUAL_CMD — `%s` — exit %s\n\n' "$VISUAL_CMD" "$visrc"
+      printf '```\n'
+      playthrough__transcript "$visout"
+      printf '```\n\n'
+    else
+      printf '### VISUAL_CMD — %s — exit %s\n\n%s\n\n' "$PLAYTHROUGH_UNDECLARED" \
+        "$visrc" "$PLAYTHROUGH_UNDECLARED_WHY"
+    fi
 
     printf '## What this document is not\n\n'
-    printf -- '- It does not prove the commands above ran against **real** assets. `VISUAL_REAL_ASSETS` is a claim this project makes about its own command, and nothing in this pack can check it — what the pack holds is that a project which has not made that claim cannot close a feature at all.\n'
+    printf -- '- It does not prove the commands above ran against **real** assets. `VISUAL_REAL_ASSETS` is a claim this project makes about the commands it declared, and nothing in this pack can check it — what the pack holds is that a project which has not made that claim cannot close a feature at all.\n'
     printf -- '- It is not a review of the code. Every ticket of this feature was gated one by one; this asks the one question none of those gates asked.\n'
   } | state_atomic_write "$file" || return 1
   return 0
@@ -1053,13 +1078,26 @@ playthrough_close() {
     rm -rf "$dir"
     return 2
   fi
-  playthrough__bounded "$dir/visual.out" "${GATE_TIMEOUT:-0}" "$VISUAL_CMD" \
-    "the project's visual check" || visrc=$?
-  visout="$PLAYTHROUGH_TRANSCRIPT"
-  if [ -n "$PLAYTHROUGH_TRANSCRIPT_REFUSAL" ]; then
-    playthrough__transcript_refused VISUAL_CMD "$tree" "$runrc" - "$runout"
-    rm -rf "$dir"
-    return 2
+  # **One after the other, never together** ([123], measured at its triage): by
+  # this line `RUN_CMD` has been stopped at its deadline and its group swept, so a
+  # `VISUAL_CMD` that asks the server `RUN_CMD` started finds the port closed.
+  # Documented rather than changed — running them together would need a "ready"
+  # signal and a second deadline nobody asked for — and said to the judge in its
+  # prompt, where a refused connection would otherwise read as a wiring hole.
+  #
+  # And an empty `VISUAL_CMD` is not handed to the shell at all: it is optional,
+  # and `bash -c ''` would answer `0` for a check nobody declared.
+  if [ -n "${VISUAL_CMD:-}" ]; then
+    playthrough__bounded "$dir/visual.out" "${GATE_TIMEOUT:-0}" "$VISUAL_CMD" \
+      "the project's visual check" || visrc=$?
+    visout="$PLAYTHROUGH_TRANSCRIPT"
+    if [ -n "$PLAYTHROUGH_TRANSCRIPT_REFUSAL" ]; then
+      playthrough__transcript_refused VISUAL_CMD "$tree" "$runrc" - "$runout"
+      rm -rf "$dir"
+      return 2
+    fi
+  else
+    visrc=-
   fi
 
   prompt="$(playthrough__prompt "$flow" "$tree" "$runrc" "$visrc" \
@@ -1231,18 +1269,49 @@ playthrough__why_human() {
     "${surface:-none named}"
 }
 
-# What this module needs before it may conclude anything, and the sentence a human
-# gets when it is missing. The sentence is built here rather than at the call site
-# so that the document, the log line and the ticket all carry the same one.
+# What a configuration needs before any feature of it may close, and the sentence
+# a human gets when it is missing. **Public, and the one definition** ([123]): this
+# gate asks it at the end of a run, and the installer asks it of the configuration
+# it has just written, so "this project can close a feature" is said in one place.
+# It was said in two, and they disagreed — the installer called `VISUAL_CMD`
+# optional, this gate required it, and a real night delivered three tickets green
+# and exited 4 on a refusal known since the install. A key the value gate comes to
+# need enters here and nowhere else.
+#
+# The configuration only: `spec.md` is a fact of the feature, which the installer
+# cannot know and `playthrough__configured` adds. `VISUAL_CMD` is not in it —
+# `RUN_CMD` is how a project plays its feature end to end, and a visual check is
+# one more transcript when a project has one. The keys are kept apart from the
+# sentence so that the gate can name `spec.md` in the same list.
+PLAYTHROUGH_UNCLOSABLE=''
+PLAYTHROUGH_UNCLOSABLE_KEYS=''
+playthrough_closable() {
+  PLAYTHROUGH_UNCLOSABLE=''
+  PLAYTHROUGH_UNCLOSABLE_KEYS=''
+  [ -n "${RUN_CMD:-}" ] ||
+    PLAYTHROUGH_UNCLOSABLE_KEYS="$PLAYTHROUGH_UNCLOSABLE_KEYS RUN_CMD"
+  [ "${VISUAL_REAL_ASSETS:-0}" = 1 ] ||
+    PLAYTHROUGH_UNCLOSABLE_KEYS="$PLAYTHROUGH_UNCLOSABLE_KEYS VISUAL_REAL_ASSETS"
+  [ -n "$PLAYTHROUGH_UNCLOSABLE_KEYS" ] || return 0
+  PLAYTHROUGH_UNCLOSABLE="$(playthrough__unclosable "$PLAYTHROUGH_UNCLOSABLE_KEYS")"
+  return 1
+}
+
+# The sentence, for whatever is missing. Built in one place so that the document,
+# the log line, the ticket and the installer all carry the same one.
+playthrough__unclosable() {
+  printf '%s' "the feature cannot be closed by anything this loop can measure —$1 is missing. RUN_CMD is how this project plays its feature end to end, and the one command the value gate requires; VISUAL_CMD is optional, one more transcript when the project has something to render. VISUAL_REAL_ASSETS=1 is the project saying out loud that the commands it declared run against real assets, which nothing here can check and which is the whole of what makes a playthrough worth persisting; spec.md is the user flow being replayed. Until they are there, every green iteration of this feature is green on its own tests and on nothing else"
+}
+
+# What this module needs before it may conclude anything: the configuration's
+# half, asked of the public definition, and the feature's own flow.
 PLAYTHROUGH_UNCONFIGURED=''
 playthrough__configured() {
   local flow="$1" missing=''
   PLAYTHROUGH_UNCONFIGURED=''
-  [ -n "${RUN_CMD:-}" ] || missing="$missing RUN_CMD"
-  [ -n "${VISUAL_CMD:-}" ] || missing="$missing VISUAL_CMD"
-  [ "${VISUAL_REAL_ASSETS:-0}" = 1 ] || missing="$missing VISUAL_REAL_ASSETS"
+  playthrough_closable || missing="$PLAYTHROUGH_UNCLOSABLE_KEYS"
   [ -n "$flow" ] || missing="$missing spec.md"
   [ -n "$missing" ] || return 0
-  PLAYTHROUGH_UNCONFIGURED="the feature cannot be closed by anything this loop can measure —$missing is missing. RUN_CMD and VISUAL_CMD are how this project starts its feature and renders it; VISUAL_REAL_ASSETS=1 is the project saying out loud that they run against real assets, which nothing here can check and which is the whole of what makes a playthrough worth persisting; spec.md is the user flow being replayed. Until they are there, every green iteration of this feature is green on its own tests and on nothing else"
+  PLAYTHROUGH_UNCONFIGURED="$(playthrough__unclosable "$missing")"
   return 1
 }
