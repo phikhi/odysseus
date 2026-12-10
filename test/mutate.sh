@@ -6849,7 +6849,7 @@ mutation "86 the issues directory is provisioned for a forge-backed project" "$I
   test/install.bats "not told its tickets are markdown files"
 
 mutation "86 the console and the block are two rewritings of one fact" "$INIT" \
-  's!init__note "\$\(init_tracker_prose "\$\(init__effective TRACKER_BACKEND\)" "\$\(init__answer_of FEATURE\)"\)"!init__note "Issues and specs are markdown under .scratch/<feature>/."!' \
+  's!init__note "\$\(init_tracker_prose "\$\(init__run_value TRACKER_BACKEND\)" "\$\(init__run_value FEATURE\)"\)"!init__note "Issues and specs are markdown under .scratch/<feature>/."!' \
   test/install.bats "the sentence the operator was shown"
 
 # ── [88] the rules of the prompt come from the modules that keep them ────────
@@ -8882,6 +8882,78 @@ mutation "123 a RUN_CMD that is a no-op is installed without a word" "$INIT" \
 mutation "123 a VISUAL_CMD that is a no-op is installed without a word" "$INIT" \
   's/ TEST_CMD RUN_CMD VISUAL_CMD\n/ TEST_CMD RUN_CMD\n/' \
   test/install.bats "VISUAL_CMD that is a no-op"
+
+# ── [127] a reinstall reads the config it keeps ──────────────────────────────
+#
+# A reinstall keeps `.claude/ralph.config.sh` and writes none of the answers it is
+# given, so everything it says, provisions or sweeps has to come from the kept file
+# read as a run reads it. Each entry puts one reader back on the answers.
+
+mutation "127 the kept config is judged under the answers (RUN_CMD)" "$INIT" \
+  's/  for key in \$\(init__example_keys "\$example"\); do\n    unset "\$key"\n  done\n//' \
+  test/install.bats "judges the kept RUN_CMD"
+
+mutation "127 the kept config is judged under the answers (TYPECHECK_CMD)" "$INIT" \
+  's/  for key in \$\(init__example_keys "\$example"\); do\n    unset "\$key"\n  done\n//' \
+  test/install.bats "judges the kept TYPECHECK_CMD"
+
+mutation "127 the tracker is provisioned for the answer and not the kept FEATURE" "$INIT" \
+  's/  local dir feature backend\n  feature="\$\(init__run_value FEATURE\)"/  local dir feature backend\n  feature="\$(init__answer_of FEATURE)"/' \
+  test/install.bats "another FEATURE keeps the tracker"
+
+mutation "127 the block of CLAUDE.md is written for the answer and not the kept FEATURE" "$INIT" \
+  's/  local feature had=no body backend\n  feature="\$\(init__run_value FEATURE\)"/  local feature had=no body backend\n  feature="\$(init__answer_of FEATURE)"/' \
+  test/install.bats "another FEATURE keeps the tracker"
+
+mutation "127 USAGE_TOKEN_CMD is read in the answers and not the kept config" "$INIT" \
+  's/init__run_value USAGE_TOKEN_CMD/init__effective USAGE_TOKEN_CMD/' \
+  test/install.bats "USAGE_TOKEN_CMD is empty only when"
+
+mutation "127 a reinstall prunes receipts on the shipped retention" "$INIT" \
+  's/  retention="\$\(init__run_value RECEIPTS_RETENTION_DAYS\)"/  retention="\$(init__effective RECEIPTS_RETENTION_DAYS)"/' \
+  test/install.bats "a reinstall that sweeps prunes receipts"
+
+mutation "127 init.sh sweep prunes receipts on the shipped retention" "$INIT" \
+  's/  retention="\$\(init__run_value RECEIPTS_RETENTION_DAYS\)"/  retention="\$(init__effective RECEIPTS_RETENTION_DAYS)"/' \
+  test/install.bats "init.sh sweep prunes receipts on the retention the kept"
+
+mutation "127 a reinstall off a terminal demands the answers again" "$INIT" \
+  's/  if \[ "\$INIT_CONFIG_KEPT" = 1 \]; then\n    init__config_seen\n  else\n    init__confirm\n  fi\n/  init__confirm\n/' \
+  test/install.bats "off a terminal needs no answer"
+
+# The test carries its own deadline: without the kept branch the installer asks, and
+# an installer that asks on a terminal nobody types into waits ([127], measured).
+mutation "127 a reinstall at a terminal asks the questions again" "$INIT" \
+  's/  if \[ "\$INIT_CONFIG_KEPT" = 1 \]; then\n    init__config_seen\n  else\n    init__confirm\n  fi\n/  init__confirm\n/' \
+  test/install.bats "at a terminal asks no question"
+
+mutation "127 an answer the kept config contradicts is dropped in silence" "$INIT" \
+  's/    \[ "\$given" = "\$value" \] && continue\n/    continue\n/' \
+  test/install.bats "another FEATURE keeps the tracker"
+
+mutation "127 a multi-line answer is compared by its first line" "$INIT" \
+  's/\$\{key\}\$\{INIT_TAB\}\$\(init__encode "\$value"\)/\${key}\${INIT_TAB}\${value}/' \
+  test/install.bats "multi-line value of the kept config"
+
+mutation "127 a no-op is judged on the answer and not the kept value" "$INIT" \
+  's/    value="\$\(init__run_value "\$key"\)"\n    init__is_noop/    value="\$(init__answer_of "\$key")"\n    init__is_noop/' \
+  test/install.bats "no-op the kept config spells"
+
+mutation "127 a kept value is refused as if it were about to be written" "$INIT" \
+  's/  if \[ "\$INIT_CONFIG_KEPT" = 1 \]; then\n    init__warn "\$1"\n/  if false; then\n    init__warn "\$1"\n/' \
+  test/install.bats "no-op the kept config spells"
+
+mutation "127 a value refused at the first install is only warned about" "$INIT" \
+  's/  if \[ "\$INIT_CONFIG_KEPT" = 1 \]; then\n    init__warn "\$1"\n/  if true; then\n    init__warn "\$1"\n/' \
+  test/install.bats "TEST_CMD that is a no-op is refused"
+
+mutation "127 a key the kept config lacks goes unnamed" "$INIT" \
+  's/      init__config_has "\$key" && continue\n      init__warn "\$key is not set/      continue\n      init__warn "\$key is not set/' \
+  test/install.bats "key the kept config does not set"
+
+mutation "127 a kept config that does not source is read as far as it goes" "$INIT" \
+  's!    \. "\$cfg" </dev/null >&2 \|\| exit 1\n!    . "\$cfg" </dev/null >&2 || true\n!' \
+  test/install.bats "kept config that does not source"
 
 # ── the canary ───────────────────────────────────────────────────────────────
 

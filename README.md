@@ -60,7 +60,23 @@ et `receipts`, merge un bloc dans le `CLAUDE.md` et dans le `.gitignore` sans
 jamais écraser ce qui s'y trouve, écrit un `.claude/ralph.config.sh` à partir de
 l'exemple, balaie ce qu'un run tué a laissé, puis rejoue tous les refus de
 démarrage de `loop.sh` sur la configuration qu'il vient d'écrire. Relancé, il ne
-refait que ce qui a bougé. Le moteur est du bash : `npx` (`bin/ralph-init.js`)
+refait que ce qui a bougé.
+
+Relancé sur un projet déjà installé — c'est le chemin de mise à jour — il
+**garde** `.claude/ralph.config.sh` et n'y écrit rien. Il ne pose donc aucune
+question et n'exige aucune réponse, même hors terminal. Tout ce qu'il dit,
+provisionne ou balaie vient de la config gardée, lue comme un run la lit
+(sourcée seule, sans aucune réponse dans l'environnement) : les refus de
+démarrage et la phrase du gate de valeur sont rejoués sur elle, le rapport
+affiche les dix valeurs sans défaut sûr qu'elle porte (vues, pas confirmées), et
+un contrôle de valeur qu'elle ne passe pas (vide, no-op, `.`) est dit sans
+arrêter l'installation. Une réponse donnée qui diffère de la config est nommée,
+puis ignorée ; une clé du `.example` que la config n'affecte pas est nommée avec
+la ligne à recopier. Changer une valeur, c'est éditer la config. De même,
+`init.sh sweep` taille les reçus selon la `RECEIPTS_RETENTION_DAYS` de la config
+du projet (30 jours sans config).
+
+Le moteur est du bash : `npx` (`bin/ralph-init.js`)
 ne fait que lancer ce fichier, et la suite de tests installe avec `node`, `npm` et
 `npx` remplacés par un échec dur.
 
@@ -69,8 +85,8 @@ Il **pose des questions**, et c'est la moitié de son travail. `FEATURE`,
 `RUN_CMD`, `VISUAL_CMD`, `VISUAL_REAL_ASSETS` et `WORKTREE_PROVISION` n'ont pas
 de défaut sûr : un `TEST_CMD="true"` passe tous les contrôles automatiques du pack et rend
 le gate vert sans rien prouver, et aucun code de retour ne peut attraper ça. Hors
-terminal (`--yes`, un CI), ces valeurs doivent être écrites sur la ligne de
-commande — une absente est un refus, jamais un défaut. Un `TEST_CMD`, un
+terminal (`--yes`, un CI), à la première installation, ces valeurs doivent être
+écrites sur la ligne de commande — une absente est un refus, jamais un défaut. Un `TEST_CMD`, un
 `RUN_CMD` ou un `VISUAL_CMD` écrit comme un no-op (`true`, `:`, `exit 0`…) est
 refusé aussi : c'est l'orthographe qui est reconnue, pas la propriété.
 
