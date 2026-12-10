@@ -43,3 +43,9 @@
   - Ou faire **passer** le propriétaire par le shell qui arme, comme `loop.sh` le fait déjà. En bash 3.2, un sous-shell n'a ni `$BASHPID` ni d'autre nom que celui que `proc_self` lui trouve.
   - Ou les deux.
   - Le commentaire du test voisin (« *A deadline discovers its owner — there is no other name for the shell that armed it* ») est la contrainte à relire d'abord.
+- **Écrit par la passe du 10/12/2026** (`../sondes/passe-10-12/README.md`).
+  - **Rejoué à l'identique** : `../sondes/livraison-123/s3-*.bats` rend `kill` et `take start` dans la **même milliseconde**, `owner=1`, pas revenu en 20 s. `ps -o ppid=` coûte 2,6 ms par appel sur cette machine ; une prise complète (`proc_self` + `proc_parent_of`) en coûte 12 à 17. Le test tenait tant que le harnais mettait plus longtemps que ça à voir `armed` : **une marge de vitesse, pas une propriété**.
+  - **`test/gate.bats:3920`** (« *the gate's deadline does not fire once the run that armed it is gone* ») a **le même motif** : `armed` est écrit au fork de `gate__watchdog`, et le test tue dessus. Lu, pas mesuré : `gate__watchdog` relève le parent de chaque cible (`gate.sh:4333`) **avant** sa prise (`proc_countdown`, l. 4339), donc le kill a deux fenêtres.
+    - Kill **entre le relevé et la prise** : propriétaire = 1, le délai sert ses 2 s, puis le lien de la cible (`sleep 30`, rattachée à launchd par le même kill) a changé et il ne tire pas. Parti avant les 5 s du test : **vert, mais pas pour sa raison** (« a servi son délai et n'a trouvé personne », pas « a abandonné dès la mort du run »).
+    - Kill **avant le relevé** : parent relevé = 1, toujours 1 à l'échéance, donc il tire sur le `sleep 30` orphelin : rouge (« *took down a process tree* »).
+    - Aucune entrée de `test/mutate.sh` ne vise ce test avec la mutation qui retire `proc_owner_gone`. Les deux tests de délai sont à réécrire ensemble, avec le marqueur écrit **par le délai** après sa prise.
