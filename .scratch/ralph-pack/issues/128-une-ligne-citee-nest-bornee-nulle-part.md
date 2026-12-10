@@ -35,3 +35,4 @@
   - **Où couper.** Dans `gate__fan_read` (un `awk` d'un passage : `substr` par ligne gardée), une fois pour tous les lecteurs. Ou par lecteur.
   - **Sur quelle borne.** En octets par ligne, en octets au total, ou les deux. Une clé de config, ou une constante du pack.
   - **Où va le temps de P2b.** Le localiser avant de couper (la lecture de la branche n'en était pas la cause selon [116]). Piège de la passe : jamais à côté d'une autre sonde lourde.
+- **Contrainte posée par le tri de [127]** (10/12/2026, `../sondes/triage-127/README.md` § Q2). Si la borne devient **une clé de config**, elle est lue avec un défaut (`${CLÉ:-…}`), jamais nue. Un projet mis à jour garde sa config, qui n'a pas la clé, et un run source cette config seule sous `set -u` : une lecture nue le fait planter, « *unbound variable* ». Une fois [127] livré, la réinstallation nomme la clé absente, mais ne l'écrit pas.
