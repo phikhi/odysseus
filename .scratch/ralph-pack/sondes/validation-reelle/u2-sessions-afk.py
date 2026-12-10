@@ -4,7 +4,11 @@
 # Le pack ne garde pas les flux (reçu : « it never had a name ») ; le binaire,
 # lui, garde un transcript par session, rangé sous le slug du worktree.
 #
-#   python3 -I u2-sessions-afk.py <fichier-repère>
+#   python3 -I u2-sessions-afk.py <fichier-repère> [<racine du projet>]
+#
+# Passe du 10/12/2026 : le juge du gate de valeur tourne dans l'arbre PRINCIPAL,
+# pas dans un worktree ; son transcript est sous le slug du projet. Donner la
+# racine du projet pour le relever aussi (sinon : livraisons, lentilles, rétros).
 #
 # Ne retient que les transcripts modifiés après le mtime du fichier-repère (posé
 # juste avant le lancement de `loop.sh`). N'imprime aucun jeton : les transcripts
@@ -13,11 +17,16 @@ import collections
 import glob
 import json
 import os
+import re
 import sys
 
 start = os.path.getmtime(sys.argv[1])
 rows = []
-for f in glob.glob(os.path.expanduser("~/.claude/projects/*ralph-worktree-*/*.jsonl")):
+files = glob.glob(os.path.expanduser("~/.claude/projects/*ralph-worktree-*/*.jsonl"))
+if len(sys.argv) > 2:
+    slug = re.sub(r"[^A-Za-z0-9]", "-", os.path.abspath(sys.argv[2]))
+    files += glob.glob(os.path.expanduser("~/.claude/projects/" + slug + "/*.jsonl"))
+for f in files:
     if os.path.getmtime(f) < start:
         continue
     model = first = last = None
