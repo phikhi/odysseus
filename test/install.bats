@@ -192,6 +192,10 @@ deposited_unclosable() {
   assert_equal "$(grep -c 'ralph pack: start' "$TARGET/CLAUDE.md")" "1"
   assert_file_contains "$TARGET/.claude/ralph.config.sh" "a line a human added"
   assert_output_contains "kept the existing .claude/ralph.config.sh"
+  # The same answers as the config they were written into: nothing to say about a
+  # difference, and a complete config lacks no key ([127]).
+  refute_output_contains "was given; the kept"
+  refute_output_contains "is not set by .claude/ralph.config.sh"
 }
 
 @test "an existing CLAUDE.md is merged and never overwritten" {
@@ -618,6 +622,268 @@ claude_tracker_paragraph() {
   assert_success
   assert_output_contains "nothing in this pack attests its provenance"
   assert_output_contains "ci-unreachable"
+}
+
+# ── a reinstall reads the config it keeps ([127]) ────────────────────────────
+#
+# Run on a project that already has `.claude/ralph.config.sh`, the installer keeps
+# the file and writes none of the answers it is given — that is the upgrade path.
+# What it says and what it provisions therefore has to come from the kept file, read
+# the way a run reads it: sourced alone, with no answer in the environment. Measured
+# before [127]: a reinstall that was given `FEATURE=autre` provisioned
+# `.scratch/autre/` and rewrote the block of `CLAUDE.md` with it while the config
+# kept `demo`; one given a `RUN_CMD` said every refusal passed on a config whose
+# `RUN_CMD` was empty; one that swept deleted a receipt the config said to keep.
+# Every test below but the sweep without a config was red on that code.
+
+# The first install, committed, so that what a reinstall changes is a diff.
+installed_and_committed() {
+  run_init
+  assert_success
+  git -C "$TARGET" add -A
+  git -C "$TARGET" commit -q -m "fixture: the pack installed"
+}
+
+# A key of the kept config edited by hand **in the form the installer wrote it**,
+# `KEY=${KEY:-'…'}`. A bare `KEY=''` is not covered by the environment at all, so a
+# test written on one would say nothing about the answers — the first version of the
+# probe that found [127] made that mistake and measured the right answer.
+kept_config_set() {
+  local key="$1" value="$2" cfg="$TARGET/.claude/ralph.config.sh"
+  awk -v k="$key=" -v line="$key=\${$key:-'$value'}" \
+    'index($0, k) == 1 { print line; next } { print }' "$cfg" >"$cfg.edit" &&
+    mv "$cfg.edit" "$cfg"
+  grep -qxF "$key=\${$key:-'$value'}" "$cfg" ||
+    fail "the kept config was not edited: $(grep "^$key=" "$cfg")"
+}
+
+# A receipt of the feature, `days` old.
+aged_receipt() {
+  local name="$1" days="$2" when
+  when="$(date -v-"$days"d +%Y%m%d%H%M 2>/dev/null ||
+    date -d "$days days ago" +%Y%m%d%H%M)"
+  mkdir -p "$TARGET/receipts/demo"
+  printf 'receipt\n' >"$TARGET/receipts/demo/$name.md"
+  touch -t "$when" "$TARGET/receipts/demo/$name.md"
+}
+
+@test "a reinstall off a terminal needs no answer, and shows the ten values the kept config holds" {
+  installed_and_committed
+
+  # Not one key of the configuration on the command line: they would be written
+  # nowhere, so demanding them was demanding values to throw away.
+  run env TMPDIR="$TMPDIR" \
+    bash "$INIT_SH" --yes --no-sweep --target "$TARGET" --from "$RALPH_PACK_ROOT"
+  assert_success
+  refute_output_contains "cannot be confirmed by a human"
+  assert_output_contains "kept the existing .claude/ralph.config.sh"
+  assert_output_contains "deposited"
+  assert_output_contains "FEATURE=[demo]"
+  assert_output_contains "TEST_CMD=[stub-cmd tests]"
+  assert_output_contains "TYPECHECK_CMD=[none]"
+  assert_output_contains "LANG_ARTIFACT=[en]"
+  assert_output_contains "LANG_CHECK=[on]"
+  assert_output_contains "SCHEDULER=[none]"
+  assert_output_contains "VISUAL_REAL_ASSETS=[1]"
+  assert_output_contains "RUN_CMD=[stub-cmd run]"
+  assert_output_contains "VISUAL_CMD=[stub-cmd visual]"
+  assert_output_contains "WORKTREE_PROVISION=[]"
+}
+
+@test "a multi-line value of the kept config is compared whole with the one given" {
+  # `WORKTREE_PROVISION` is one path per line by contract. Each record of the
+  # environment and of the kept config holds one line, so a value that held two was
+  # compared by its first and reported as an answer that differs.
+  run_init
+  assert_success
+  local cfg="$TARGET/.claude/ralph.config.sh" q="'"
+  awk -v first="WORKTREE_PROVISION=\${WORKTREE_PROVISION-$q.env" -v second="node_modules$q}" \
+    'index($0, "WORKTREE_PROVISION=") == 1 { print first; print second; next } { print }' \
+    "$cfg" >"$cfg.edit" && mv "$cfg.edit" "$cfg"
+  run env -i "$(command -v bash)" -c '. "$1"; printf "%s|" "$WORKTREE_PROVISION"' _ "$cfg"
+  assert_equal "$output" ".env
+node_modules|"
+
+  I_WORKTREE_PROVISION=$'.env\nnode_modules' run_init
+  assert_success
+  refute_output_contains "was given; the kept"
+  assert_output_contains 'WORKTREE_PROVISION=[.env\nnode_modules]'
+
+  I_WORKTREE_PROVISION=.env run_init
+  assert_success
+  assert_output_contains 'WORKTREE_PROVISION=".env" was given'
+}
+
+@test "a reinstall at a terminal asks no question" {
+  script -q /dev/null true </dev/null >/dev/null 2>&1 ||
+    skip "no BSD script(1) here to hand the installer a terminal"
+  installed_and_committed
+
+  # The precondition, checked rather than assumed: off a terminal a reinstall asks
+  # nothing either, so a `script` that handed over no terminal would leave this
+  # test green for the wrong reason.
+  run script -q /dev/null bash -c '[ -t 0 ] && [ -t 1 ] && printf "a terminal\n"' </dev/null
+  assert_output_contains "a terminal"
+
+  # Bounded twice, because the installer this test exists to catch is one that asks,
+  # and one that asks waits. `script` hands the terminal a single end-of-file when its
+  # own input runs out, so with nothing else a second question waits for ever —
+  # measured: three hours, on the code before [127], inside the very `run` below. So
+  # the terminal is given more empty answers than there are questions, which ends a
+  # questioning installer on "FEATURE was left empty", and a deadline stands behind
+  # that for whatever a later question would do instead.
+  run bash -c 'i=0; while [ "$i" -lt 40 ]; do printf "\n"; i=$((i + 1)); done |
+    env TMPDIR="$1" perl -e "alarm shift; exec @ARGV" 120 \
+      script -q /dev/null bash "$2" --no-sweep --target "$3" --from "$4"' \
+    _ "$TMPDIR" "$INIT_SH" "$TARGET" "$RALPH_PACK_ROOT"
+  assert_success
+  output="$(printf '%s' "$output" | tr -d '\r')"
+  assert_output_contains "kept the existing .claude/ralph.config.sh"
+  refute_output_contains "  FEATURE ["
+}
+
+@test "a reinstall given another FEATURE keeps the tracker, the block and the note on the kept one" {
+  installed_and_committed
+
+  I_FEATURE=autre run_init
+  assert_success
+  [ ! -e "$TARGET/.scratch/autre" ] ||
+    fail "the reinstall provisioned a tracker for a FEATURE no run reads"
+  git -C "$TARGET" diff --quiet -- CLAUDE.md ||
+    fail "the reinstall rewrote the block every session reads:
+$(git -C "$TARGET" diff -- CLAUDE.md)"
+  assert_output_contains 'under `.scratch/demo/`'
+  assert_output_contains 'FEATURE="autre" was given; the kept .claude/ralph.config.sh says "demo"'
+}
+
+@test "a reinstall judges the kept RUN_CMD and not the one typed on the command line" {
+  I_RUN_CMD= installed_and_committed
+
+  run_init
+  assert_success
+  installed="$output"
+
+  deposited_unclosable
+  assert_success
+  sentence="$output"
+  [ -n "$sentence" ] || fail "the deposited pack refused this configuration with no sentence"
+
+  output="$installed"
+  assert_output_contains "$sentence"
+}
+
+@test "a reinstall judges the kept TYPECHECK_CMD and not the one typed on the command line" {
+  run_init
+  assert_success
+  kept_config_set TYPECHECK_CMD ''
+
+  run_init
+  assert_success
+  assert_output_contains "TYPECHECK_CMD is empty — set it"
+  assert_output_contains "the refusals above are what"
+  refute_output_contains "every refusal \`loop.sh\` checks at startup passes"
+}
+
+@test "a reinstall says USAGE_TOKEN_CMD is empty only when the kept config leaves it empty" {
+  USAGE_TOKEN_CMD="printf token" run_init
+  assert_success
+
+  run_init
+  assert_success
+  refute_output_contains "USAGE_TOKEN_CMD is empty"
+
+  kept_config_set USAGE_TOKEN_CMD ''
+  run_init
+  assert_success
+  assert_output_contains "USAGE_TOKEN_CMD is empty"
+}
+
+@test "a reinstall that sweeps prunes receipts on the retention the kept config says" {
+  RECEIPTS_RETENTION_DAYS=365 run_init
+  assert_success
+  aged_receipt 01-sixty-days 60
+  aged_receipt 02-four-hundred-days 400
+  sweep_tmp >/dev/null
+
+  # Every answer given, so that what goes red before [127] is the receipt and not a
+  # missing answer.
+  run env \
+    FEATURE=demo TEST_CMD="stub-cmd tests" TYPECHECK_CMD=none LANG_ARTIFACT=en \
+    LANG_CHECK=on SCHEDULER=none VISUAL_REAL_ASSETS=1 RUN_CMD="stub-cmd run" \
+    VISUAL_CMD="stub-cmd visual" WORKTREE_PROVISION= TMPDIR="$SWEEP_TMP" \
+    bash "$INIT_SH" --yes --target "$TARGET" --from "$RALPH_PACK_ROOT"
+  assert_success
+  # Both, or a sweep that stopped pruning anything would pass.
+  assert_file_exists "$TARGET/receipts/demo/01-sixty-days.md"
+  refute_file_exists "$TARGET/receipts/demo/02-four-hundred-days.md"
+  assert_output_contains "RECEIPTS_RETENTION_DAYS=365"
+}
+
+@test "init.sh sweep prunes receipts on the retention the kept config says" {
+  RECEIPTS_RETENTION_DAYS=365 run_init
+  assert_success
+  aged_receipt 01-sixty-days 60
+  aged_receipt 02-four-hundred-days 400
+  sweep_tmp >/dev/null
+
+  run_sweep
+  assert_success
+  assert_file_exists "$TARGET/receipts/demo/01-sixty-days.md"
+  refute_file_exists "$TARGET/receipts/demo/02-four-hundred-days.md"
+  assert_output_contains "RECEIPTS_RETENTION_DAYS=365"
+}
+
+@test "init.sh sweep on a project with no config prunes on the shipped retention, and says it" {
+  run_init
+  assert_success
+  rm "$TARGET/.claude/ralph.config.sh"
+  aged_receipt 01-ten-days 10
+  aged_receipt 02-sixty-days 60
+  sweep_tmp >/dev/null
+
+  run_sweep
+  assert_success
+  assert_file_exists "$TARGET/receipts/demo/01-ten-days.md"
+  refute_file_exists "$TARGET/receipts/demo/02-sixty-days.md"
+  assert_output_contains "RECEIPTS_RETENTION_DAYS=30"
+}
+
+@test "a no-op the kept config spells is said at a reinstall whatever was typed, and the install goes on" {
+  run_init
+  assert_success
+  kept_config_set TEST_CMD true
+
+  run_init
+  assert_success
+  assert_output_contains 'TEST_CMD is "true", which is a no-op'
+}
+
+@test "a key the kept config does not set is named with the line to copy, and nothing is written for it" {
+  run_init
+  assert_success
+  local cfg="$TARGET/.claude/ralph.config.sh" line
+  line="$(grep '^RECEIPT_MAX_LINES=' "$TARGET/.claude/ralph.config.sh.example")"
+  [ -n "$line" ] || fail "the example no longer declares RECEIPT_MAX_LINES, so this test proves nothing"
+  grep -v '^RECEIPT_MAX_LINES=' "$cfg" >"$cfg.edit" && mv "$cfg.edit" "$cfg"
+
+  run_init
+  assert_success
+  assert_output_contains "RECEIPT_MAX_LINES is not set by .claude/ralph.config.sh"
+  assert_output_contains "$line"
+  run grep -c '^RECEIPT_MAX_LINES=' "$cfg"
+  assert_equal "$output" "0"
+}
+
+@test "a kept config that does not source stops the reinstall before it writes anything" {
+  run_init
+  assert_success
+  printf 'if then\n' >>"$TARGET/.claude/ralph.config.sh"
+  rm "$TARGET/CLAUDE.md"
+
+  run_init
+  assert_failure 2
+  assert_output_contains "the kept .claude/ralph.config.sh does not source"
+  refute_file_exists "$TARGET/CLAUDE.md"
 }
 
 # ── what a tree has to be before any of this ─────────────────────────────────

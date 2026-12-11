@@ -69,6 +69,8 @@ INIT_KEPT=""
 INIT_ANSWERS=""
 INIT_ENV_PRESENT=""
 INIT_ENV_VALUE=""
+INIT_CONFIG_KEPT=0
+INIT_CONFIG_VALUES=""
 
 # ── talking to the human ─────────────────────────────────────────────────────
 
@@ -213,12 +215,11 @@ init_durable_dirs() {
 # nothing, in the one file whose whole job is to make a human say a value out loud.
 init__snapshot_env() {
   local key value
-  for key in $(sed -n 's/^\([A-Z_][A-Z0-9_]*\)=.*/\1/p' \
-    "$INIT_SOURCE/.claude/ralph.config.sh.example"); do
+  for key in $(init__example_keys "$INIT_SOURCE/.claude/ralph.config.sh.example"); do
     eval "[ \"\${$key+set}\" = set ]" || continue
     eval "value=\"\${$key}\""
     INIT_ENV_PRESENT="$INIT_ENV_PRESENT $key"
-    INIT_ENV_VALUE="${INIT_ENV_VALUE}${key}${INIT_TAB}${value}
+    INIT_ENV_VALUE="${INIT_ENV_VALUE}${key}${INIT_TAB}$(init__encode "$value")
 "
     # A key given on the command line is an answer like any other, so it is
     # written into the project's config rather than dropped on the floor. Asking
@@ -235,7 +236,87 @@ init__env_has() {
 }
 
 init__env_of() {
-  printf '%s' "$INIT_ENV_VALUE" | sed -n "s/^$1${INIT_TAB}//p" | tail -1
+  init__decode "$(printf '%s' "$INIT_ENV_VALUE" | sed -n "s/^$1${INIT_TAB}//p" | tail -1)"
+}
+
+# The keys an example declares, which is where a key is born.
+init__example_keys() {
+  sed -n 's/^\([A-Z_][A-Z0-9_]*\)=.*/\1/p' "$1"
+}
+
+# One record per line whatever the value holds — `WORKTREE_PROVISION` is one path
+# per line by contract. A newline is spelt `\n` and a backslash `\\`, so `printf %b`
+# gives back the value and nothing else: every backslash it meets is one this wrote.
+init__encode() {
+  local v="${1//\\/\\\\}"
+  printf '%s' "${v//$'\n'/\\n}"
+}
+
+init__decode() {
+  printf '%b' "$1"
+}
+
+# A value said on one line of the report.
+init__one_line() {
+  printf '%s' "${1//$'\n'/\\n}"
+}
+
+# ── the config a project already has ─────────────────────────────────────────
+
+# The project's own config, read once and the way a run reads it ([127]).
+#
+# A reinstall keeps `.claude/ralph.config.sh` and writes none of the answers it is
+# given — that is the upgrade path — so what the answers describe is a file that
+# does not exist. A run sources the config **alone**, and the config reads every key
+# as `${KEY:-…}`: a run gets the file's value unless its own environment carries the
+# key. So the file is sourced here in a subshell from which every key of the example
+# has been unset — the answers, which would win over it, and the example's values
+# the pack was loaded with — and what is left is what a run launched without them
+# reads. `HOME` and `PATH` stay, as they do for a run.
+#
+# Nothing new is executed: `init_validate` has always sourced this file. It is read
+# earlier and once, so that the notes, the directories, the block of `CLAUDE.md` and
+# the sweep all read the one thing a run will.
+init_config_read() {
+  local cfg="$INIT_TARGET/.claude/ralph.config.sh" keys key values
+  [ -f "$cfg" ] || return 0
+  keys="$(init__example_keys "$INIT_SOURCE/.claude/ralph.config.sh.example")"
+  values="$(
+    for key in $keys; do
+      unset "$key"
+    done
+    # shellcheck source=/dev/null
+    . "$cfg" </dev/null >&2 || exit 1
+    for key in $keys; do
+      [ "${!key+set}" = set ] || continue
+      printf '%s\t%s\n' "$key" "$(init__encode "${!key}")"
+    done
+  )" ||
+    init__die "the kept .claude/ralph.config.sh does not source, so a run would stop on it before its first refusal. This installer reads that file and never writes it: edit it and run this again"
+  INIT_CONFIG_VALUES="$values"
+  INIT_CONFIG_KEPT=1
+  return 0
+}
+
+init__config_of() {
+  init__decode "$(printf '%s\n' "$INIT_CONFIG_VALUES" | sed -n "s/^$1${INIT_TAB}//p" | tail -1)"
+}
+
+init__config_has() {
+  printf '%s\n' "$INIT_CONFIG_VALUES" | grep -q "^$1${INIT_TAB}"
+}
+
+# The value a run will read for a key: the kept config's when the project has one,
+# since the answers are then written nowhere; otherwise what this install is about
+# to write, the answer or the shipped default ([127]). Every reading of a value goes
+# through here, except the two that are about the answers themselves: the first
+# config written (`init_config`) and the keys it answered (`init_config_check`).
+init__run_value() {
+  if [ "$INIT_CONFIG_KEPT" = 1 ]; then
+    init__config_of "$1"
+    return 0
+  fi
+  init__effective "$1"
 }
 
 # ── loading the pack ─────────────────────────────────────────────────────────
@@ -370,7 +451,7 @@ init_preflight() {
   [ "$n" = 0 ] || init__note "$n of the git-config keys this pack pins are already set here: $found. A value already there in good faith is the baseline and is fine; one **added while a run is going** is a red iteration on innocent work ([46]). Set them before a run, or through .claude/ralph.config.sh, never with \`git config\` at three in the morning."
 
   # [08]: the half of the usage budget that nothing here has ever verified.
-  if [ -z "$(init__effective USAGE_TOKEN_CMD)" ]; then
+  if [ -z "$(init__run_value USAGE_TOKEN_CMD)" ]; then
     init__note "USAGE_TOKEN_CMD is empty, so the proactive half of the usage budget is not wired: the run flies on the in-band signal alone, which only arrives *after* a session has started — a session the API refuses is paid for before the wall is known ([08]). The probe that lifts the assumption is RALPH_REAL_USAGE=1 with a token command."
   fi
 
@@ -512,8 +593,114 @@ init__ask() {
   return 0
 }
 
+# A value refused for what it is. At the first install the value is about to be
+# written, so it stops the install, exit 3. At a reinstall it is the kept config's,
+# which this installer never writes: it is said in the same words and the install
+# goes on, as a refusal of `init_validate` does ([127]).
+init__refuse_value() {
+  if [ "$INIT_CONFIG_KEPT" = 1 ]; then
+    init__warn "$1"
+    return 0
+  fi
+  INIT_DIE_CODE=3 init__die "$1"
+}
+
+# The kept config, seen and not confirmed ([127]). Confirming a value is what the
+# first install did, out loud, and the value it confirmed is the one in the file:
+# asking again would propose the shipped defaults over it, and whatever was answered
+# would be written nowhere. So nothing is asked and nothing is demanded; the ten
+# values a run reads are shown, and an answer that says otherwise is named and left
+# where it is — every key the environment carried, not only the ten.
+init__config_seen() {
+  local key value given seen=''
+  for key in $(init__forced_required) $(init__forced_optional); do
+    seen="$seen $key=[$(init__one_line "$(init__config_of "$key")")]"
+  done
+  init__note "this project already had .claude/ralph.config.sh, so nothing was asked and no value had to be spelt on the command line. The keys with no safe default, as a run reads them in that file — seen here, not confirmed:$seen. Changing one is an edit of that file."
+
+  for key in $INIT_ENV_PRESENT; do
+    init__config_has "$key" || continue
+    given="$(init__env_of "$key")"
+    value="$(init__config_of "$key")"
+    [ "$given" = "$value" ] && continue
+    init__warn "$key=\"$(init__one_line "$given")\" was given; the kept .claude/ralph.config.sh says \"$(init__one_line "$value")\", and that is what a run launched without it in its environment reads — edit the config to change it"
+  done
+  return 0
+}
+
 init_confirmations() {
-  local key value missing=''
+  local key value
+
+  if [ "$INIT_CONFIG_KEPT" = 1 ]; then
+    init__config_seen
+  else
+    init__confirm
+  fi
+
+  for key in $(init__forced_required); do
+    value="$(init__run_value "$key")"
+    [ -n "$value" ] ||
+      init__refuse_value "$key was left empty, and empty is not an answer for it"
+  done
+
+  # What a return code *can* catch, said for exactly what it is. This recognises
+  # the spelling of a no-op and not the property of being one: a TEST_CMD of `make
+  # test` behind an empty target passes here and proves nothing, and no check
+  # written anywhere could tell. The confirmation above is the control; this is a
+  # courtesy. One spelling for every command it is asked of ([123]): the value
+  # gate's two are the workaround a project reaches for when it wants a feature
+  # closed and has nothing to show. An empty VISUAL_CMD is not a no-op — it is how
+  # a project says it has no visual check, and nothing runs in its place.
+  for key in $(init__noop_refused); do
+    value="$(init__run_value "$key")"
+    init__is_noop "$value" || continue
+    init__refuse_value "$key is \"$value\", which is a no-op: $(init__noop_cost "$key"). This catches the spelling and not the property — a command that proves nothing under another name passes here — which is why the value is confirmed out loud rather than pattern-matched"
+  done
+
+  # [50]: a GUARDED_PATHS written wide is the one value that turns the whole
+  # ignored zone into something the durable commit puts in the project's history,
+  # and this confirmation is the only place that can see it.
+  case "$(init__run_value GUARDED_PATHS)" in
+    '.' | './')
+      init__refuse_value "GUARDED_PATHS is \".\", which forces the entire tree into the snapshot — and since [50] a guarded path the project ignores is committed rather than named, so every ignored file a write-surface covers would enter this project's history"
+      ;;
+  esac
+  case "$(init__run_value LANG_EXEMPT_PATHS)" in
+    '.' | './')
+      init__refuse_value "LANG_EXEMPT_PATHS is \".\", which exempts the whole tree and switches the language gate off while leaving it reporting green"
+      ;;
+  esac
+
+  # Seen rather than confirmed, which is the difference [14] asked for: a tier
+  # that costs a session per delivered ticket is a value a project should watch go
+  # past at install time, even though no wrong answer produces a false green.
+  init__note "RETRO_MODEL is \"$(init__run_value RETRO_MODEL)\" and the retro runs once per delivered ticket; LENSES is \"$(init__run_value LENSES)\" and each lens named there is a fresh \`claude\` on every green iteration. Count 1 + n sessions per delivered ticket."
+
+  case "$(init__run_value MAX_PARALLEL)" in
+    1) ;;
+    *)
+      init__note "MAX_PARALLEL is $(init__run_value MAX_PARALLEL). Above 1 this is a trade and not a performance setting: a live session runs while *another* iteration is being gated, so what that gate writes in \$TMPDIR is within its reach, and nothing in the pack can close that — see docs/frontiere-de-confiance.md."
+      ;;
+  esac
+
+  # Where this project's tickets live, said to the operator in the very sentence
+  # the block will deposit rather than in a second rewriting of it ([86]). Here
+  # and not in `init_preflight`, which runs before FEATURE has been answered.
+  init__note "$(init_tracker_prose "$(init__run_value TRACKER_BACKEND)" "$(init__run_value FEATURE)")"
+
+  # [18]: a remote backend is not an equivalent option with a different name.
+  case "$(init__run_value TRACKER_BACKEND)" in
+    github | gitlab)
+      init__note "TRACKER_BACKEND=$(init__run_value TRACKER_BACKEND) needs TRACKER_REPO, TRACKER_TOKEN_CMD (a command that prints the token, never the token) and TRACKER_USER; without TRACKER_REPO every operation refuses at its first call, by a status and a sentence ([71]). FORGE_PAGE and FORGE_PAGES bound a listing and FORGE_CACHE_TTL bounds how long a reading is served. Two things it does not buy: there is no receipts directory at all — the receipt is a pull request and **nothing in this pack attests its provenance** ([18]), and nothing restores what a session writes to a remote tracker beyond what [73] puts back — and WAIT_CI ships as \`auto\`, so each ticket waits for a CI and pushes a branch: a backend with no usable remote ends every green ticket as ready-for-human with Escalation: ci-unreachable."
+      ;;
+  esac
+  return 0
+}
+
+# The confirmation proper, for a project that has no config yet: what is asked or
+# taken from the environment here is what `init_config` writes.
+init__confirm() {
+  local key missing=''
 
   # Presence first, and all of it before any question: a wizard that refuses on
   # the ninth key after eight answers is a wizard nobody finishes.
@@ -537,63 +724,6 @@ init_confirmations() {
   init__ask VISUAL_REAL_ASSETS "1 if the commands declared above (RUN_CMD, and VISUAL_CMD when there is one) run against this project's real assets, 0 otherwise. Nothing in this pack verifies that claim; it is a statement the project makes about its own commands, and without it no feature closes." || true
   init__ask WORKTREE_PROVISION "What a fresh iteration worktree needs and a commit does not carry — a .env, a node_modules, a virtualenv — one path per line. Empty on purpose, and asked rather than defaulted ([13])." || true
 
-  for key in $(init__forced_required); do
-    value="$(init__answer_of "$key")"
-    [ -n "$value" ] ||
-      INIT_DIE_CODE=3 init__die "$key was left empty, and empty is not an answer for it"
-  done
-
-  # What a return code *can* catch, said for exactly what it is. This recognises
-  # the spelling of a no-op and not the property of being one: a TEST_CMD of `make
-  # test` behind an empty target passes here and proves nothing, and no check
-  # written anywhere could tell. The confirmation above is the control; this is a
-  # courtesy. One spelling for every command it is asked of ([123]): the value
-  # gate's two are the workaround a project reaches for when it wants a feature
-  # closed and has nothing to show. An empty VISUAL_CMD is not a no-op — it is how
-  # a project says it has no visual check, and nothing runs in its place.
-  for key in $(init__noop_refused); do
-    value="$(init__answer_of "$key")"
-    init__is_noop "$value" || continue
-    INIT_DIE_CODE=3 init__die "$key is \"$value\", which is a no-op: $(init__noop_cost "$key"). This catches the spelling and not the property — a command that proves nothing under another name passes here — which is why the value is confirmed out loud rather than pattern-matched"
-  done
-
-  # [50]: a GUARDED_PATHS written wide is the one value that turns the whole
-  # ignored zone into something the durable commit puts in the project's history,
-  # and this confirmation is the only place that can see it.
-  case "$(init__effective GUARDED_PATHS)" in
-    '.' | './')
-      INIT_DIE_CODE=3 init__die "GUARDED_PATHS is \".\", which forces the entire tree into the snapshot — and since [50] a guarded path the project ignores is committed rather than named, so every ignored file a write-surface covers would enter this project's history"
-      ;;
-  esac
-  case "$(init__effective LANG_EXEMPT_PATHS)" in
-    '.' | './')
-      INIT_DIE_CODE=3 init__die "LANG_EXEMPT_PATHS is \".\", which exempts the whole tree and switches the language gate off while leaving it reporting green"
-      ;;
-  esac
-
-  # Seen rather than confirmed, which is the difference [14] asked for: a tier
-  # that costs a session per delivered ticket is a value a project should watch go
-  # past at install time, even though no wrong answer produces a false green.
-  init__note "RETRO_MODEL is \"$(init__effective RETRO_MODEL)\" and the retro runs once per delivered ticket; LENSES is \"$(init__effective LENSES)\" and each lens named there is a fresh \`claude\` on every green iteration. Count 1 + n sessions per delivered ticket."
-
-  case "$(init__effective MAX_PARALLEL)" in
-    1) ;;
-    *)
-      init__note "MAX_PARALLEL is $(init__effective MAX_PARALLEL). Above 1 this is a trade and not a performance setting: a live session runs while *another* iteration is being gated, so what that gate writes in \$TMPDIR is within its reach, and nothing in the pack can close that — see docs/frontiere-de-confiance.md."
-      ;;
-  esac
-
-  # Where this project's tickets live, said to the operator in the very sentence
-  # the block will deposit rather than in a second rewriting of it ([86]). Here
-  # and not in `init_preflight`, which runs before FEATURE has been answered.
-  init__note "$(init_tracker_prose "$(init__effective TRACKER_BACKEND)" "$(init__answer_of FEATURE)")"
-
-  # [18]: a remote backend is not an equivalent option with a different name.
-  case "$(init__effective TRACKER_BACKEND)" in
-    github | gitlab)
-      init__note "TRACKER_BACKEND=$(init__effective TRACKER_BACKEND) needs TRACKER_REPO, TRACKER_TOKEN_CMD (a command that prints the token, never the token) and TRACKER_USER; without TRACKER_REPO every operation refuses at its first call, by a status and a sentence ([71]). FORGE_PAGE and FORGE_PAGES bound a listing and FORGE_CACHE_TTL bounds how long a reading is served. Two things it does not buy: there is no receipts directory at all — the receipt is a pull request and **nothing in this pack attests its provenance** ([18]), and nothing restores what a session writes to a remote tracker beyond what [73] puts back — and WAIT_CI ships as \`auto\`, so each ticket waits for a CI and pushes a branch: a backend with no usable remote ends every green ticket as ready-for-human with Escalation: ci-unreachable."
-      ;;
-  esac
   return 0
 }
 
@@ -720,8 +850,8 @@ init_settings() {
 
 init_dirs() {
   local dir feature backend
-  feature="$(init__answer_of FEATURE)"
-  backend="$(init__effective TRACKER_BACKEND)"
+  feature="$(init__run_value FEATURE)"
+  backend="$(init__run_value TRACKER_BACKEND)"
   proc_lines "$(init_durable_dirs)"
   for dir in ${PROC_LINES[@]+"${PROC_LINES[@]}"}; do
     [ -n "$dir" ] || continue
@@ -983,8 +1113,8 @@ BLOCK
 
 init_claude_md() {
   local feature had=no body backend
-  feature="$(init__answer_of FEATURE)"
-  backend="$(init__effective TRACKER_BACKEND)"
+  feature="$(init__run_value FEATURE)"
+  backend="$(init__run_value TRACKER_BACKEND)"
   body="$INIT_TARGET/.CLAUDE.md.ralph-init-body.$$"
   init__tmp_add "$body"
   init_claude_block "$feature" "$backend" >"$body" ||
@@ -1068,11 +1198,33 @@ init_config_check() {
   return 0
 }
 
-# Run what `loop.sh` refuses to start on, against the config just written, while a
-# human is still here to read it. Derived from `loop.sh` rather than retyped, so a
-# refusal a later ticket adds is picked up without a line changing here.
+# Run what `loop.sh` refuses to start on, against the config a run will read — the
+# one just written, or the one kept ([127]) — while a human is still here to read
+# it. Derived from `loop.sh` rather than retyped, so a refusal a later ticket adds
+# is picked up without a line changing here.
 init_validate() {
-  local fn rc=0
+  local fn key rc=0 example="$INIT_TARGET/.claude/ralph.config.sh.example"
+
+  # A key of the example the kept config does not set ([127]). A run sources the
+  # config alone, never the example, so the key is unset in a run: one that reads it
+  # bare stops on "unbound variable", one that reads it with a default gets the
+  # pack's. Named like a refusal, with the line to copy, and written nowhere — this
+  # installer never writes a config it kept. Derived from the example just
+  # deposited, so a key a later pack adds is named here the day it is added.
+  if [ "$INIT_CONFIG_KEPT" = 1 ]; then
+    for key in $(init__example_keys "$example"); do
+      init__config_has "$key" && continue
+      init__warn "$key is not set by .claude/ralph.config.sh, which a run sources alone: a run that reads $key bare stops with \"unbound variable\", and one that reads it with a default gets the pack's and not this project's. The example's line is $(grep "^$key=" "$example" | head -1) — edit .claude/ralph.config.sh and run this again"
+    done
+  fi
+
+  # Judged as a run judges it ([127]): the config alone, with no key of the example
+  # left in this shell — neither an answer, which the config's `${KEY:-…}` would let
+  # win over the file, nor the example's value the pack was loaded with. At the
+  # first install the config carries the answers, so the result is the same.
+  for key in $(init__example_keys "$example"); do
+    unset "$key"
+  done
   init__load_pack "$INIT_TARGET/.claude" ||
     init__die "the deposited pack does not load from $INIT_TARGET/.claude"
 
@@ -1175,9 +1327,8 @@ init_sweep() {
   # rather than implied ([16]): a receipt names git **objects** a `gc` can collect
   # long before the retention runs out, so pruning on a file's age does not align
   # the two durations and does not pretend to.
-  retention="$(init__effective RECEIPTS_RETENTION_DAYS)"
-  feature="$(init__answer_of FEATURE)"
-  [ -n "$feature" ] || feature="${FEATURE:-}"
+  retention="$(init__run_value RECEIPTS_RETENTION_DAYS)"
+  feature="$(init__run_value FEATURE)"
   case "$retention" in
     '' | *[!0-9]* | 0) ;;
     *)
@@ -1313,6 +1464,9 @@ init_main() {
   trap 'init__cleanup; state_locks_release' EXIT
   trap 'init__cleanup; state_locks_release; exit 130' INT
   trap 'init__cleanup; state_locks_release; exit 143' TERM
+
+  # Before anything reads a value, the sweep included: see init_config_read.
+  init_config_read
 
   if [ "$INIT_ACTION" = sweep ]; then
     init_sweep
