@@ -700,12 +700,34 @@ tracker_field() { tracker__dispatch field "$@"; }
 # rather than trusted: a tab in `Blocked by:` would otherwise shift every column
 # after it and the id would come out of the wrong place. Nothing is lost — the
 # digest is taken on the ticket as it is, so an edit that is *only* whitespace
-# still moves it. By expansion and not through `tr`: the run's pin reads six of
+# still moves it. Without a fork and not through `tr`: the run's pin reads six of
 # these per ticket per comparison, and a fork each is the whole of its cost.
+#
+# **A run of tabs and newlines is one space, and there is none at either end**
+# ([126]). It was one space per separator, by a substitution per separator — and
+# bash 3.2 pays each occurrence of a substitution by the length of the value: ten
+# thousand tabs in one field took 64 s, at every reading of that ticket, the run's
+# pin taken included (`sondes/triage-126/q5`). Split on them and joined on a space
+# instead, which is linear; nothing a judge decides on is lost, for the reason
+# above. The router compares a value flattened here with a value the pin flattened,
+# and both come out of this one function — which is the only reason two readings
+# of the same field agree.
 tracker_flat() {
-  local value="${1:-}"
-  value="${value//$'\t'/ }"
-  printf '%s' "${value//$'\n'/ }"
+  local flat
+  tracker__flatten flat "${1:-}"
+  printf '%s' "$flat"
+}
+
+# VALUE flattened into the caller's NAME. The locals start with two underscores
+# because NAME is the caller's (`proc_split`'s reason); `set -f` because a split
+# word is also a glob, and a `*` in a field is a `*`.
+tracker__flatten() {
+  local IFS=$'\t\n' __parts
+  set -f
+  __parts=($2)
+  set +f
+  IFS=' '
+  printf -v "$1" '%s' "${__parts[*]-}"
 }
 
 # The whole of one ticket, as a digest, so that everything nobody named by field
@@ -751,19 +773,28 @@ tracker__known() {
 tracker_state_of() {
   local id="${1:-}" status escalation failures blocked surface digest
   [ -n "$id" ] || return 1
-  status="$(tracker__known "$id" Status)" || return 1
-  escalation="$(tracker__known "$id" Escalation)" || return 1
-  failures="$(tracker__known "$id" Failures)" || return 1
-  blocked="$(tracker__known "$id" 'Blocked by')" || return 1
-  surface="$(tracker__known "$id" 'Write-surface')" || return 1
-  digest="$(tracker_digest "$id")" || return 1
-  status="${status//[$'\t\n']/ }"
-  escalation="${escalation//[$'\t\n']/ }"
-  failures="${failures//[$'\t\n']/ }"
-  blocked="${blocked//[$'\t\n']/ }"
-  surface="${surface//[$'\t\n']/ }"
+  tracker__state_values "$id" status escalation failures blocked surface digest || return 1
   printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$status" "$escalation" "$failures" \
     "$blocked" "$surface" "$digest" "$id"
+}
+
+# The six values of a state line, read through the dispatcher and each flattened,
+# into the caller's names: STATUS ESCALATION FAILURES BLOCKED SURFACE DIGEST. Non-zero
+# when any one of them could not be read ([82]).
+tracker__state_values() {
+  local __id="$1" __v
+  __v="$(tracker__known "$__id" Status)" || return 1
+  tracker__flatten "$2" "$__v"
+  __v="$(tracker__known "$__id" Escalation)" || return 1
+  tracker__flatten "$3" "$__v"
+  __v="$(tracker__known "$__id" Failures)" || return 1
+  tracker__flatten "$4" "$__v"
+  __v="$(tracker__known "$__id" 'Blocked by')" || return 1
+  tracker__flatten "$5" "$__v"
+  __v="$(tracker__known "$__id" 'Write-surface')" || return 1
+  tracker__flatten "$6" "$__v"
+  __v="$(tracker_digest "$__id")" || return 1
+  printf -v "$7" '%s' "$__v"
 }
 
 # Every ticket's state line, in the order the backend lists them. The list itself
@@ -923,42 +954,101 @@ tracker__snap_sweep() {
   TRACKER__SNAP_TEXTS=(${texts[@]+"${texts[@]}"})
 }
 
-# A pin line is `key<TAB>` and a state line; the id is everything past the
-# seventh tab.
-tracker__pin_line_id() {
-  local id="$1" n
-  for n in 1 2 3 4 5 6 7; do
-    case "$id" in
-      *$'\t'*) id="${id#*$'\t'}" ;;
-      *) return 1 ;;
-    esac
-  done
-  printf '%s' "$id"
+# A pin line is the key of its snapshot, then the seven fields of the state, each
+# behind a `=` and all eight separated by a tab: `key<TAB>=status<TAB>=escalation
+# <TAB>=failures<TAB>=blocked<TAB>=surface<TAB>=digest<TAB>=id`.
+#
+# **Why the `=`** ([126]). Every field of a pin line used to be peeled off by an
+# expansion — `${line#*$'\t'}` to drop one, `${line%%$'\t'*}` to keep one — and on
+# bash 3.2 each of those pays the square of what it crosses: one ticket out of ten
+# carrying a `Write-surface:` of 100 Ko, which a session can write into a ticket it
+# creates, took a pass of the pilot from 0.7 s to 212 s (`sondes/triage-126/q2`).
+# A split on the tab is linear, but a tab is a blank to IFS, and a run of them
+# closes an empty field ([112]) — and four of these seven are empty on most
+# tickets. Behind a `=`, none ever is. The format is this module's own: both shells
+# that read a pin read it through the functions below, and what an iteration hands
+# back is pin lines, landed by the same.
+#
+# The state line a caller outside this module sees — `tracker_state_of`,
+# `tracker_pin_line` — keeps its seven fields bare: the drain reads it by column.
+
+# The state of ID in the form a pin line carries it, into the caller's NAME.
+tracker__state_pinned() {
+  local __s __e __f __b __w __d
+  tracker__state_values "$1" __s __e __f __b __w __d || return 1
+  printf -v "$2" '=%s\t=%s\t=%s\t=%s\t=%s\t=%s\t=%s' "$__s" "$__e" "$__f" "$__b" "$__w" "$__d" "$1"
 }
 
-# The pin line of one ticket in PIN, on stdout; non-zero when it carries none.
-#
-# Walked by expansion and never through `proc_lines`: the dispatcher asks this on
-# every write (`tracker__census`), and a caller walking `PROC_LINES` of its own
-# around a write would find the list replaced under it.
-tracker__pin_find() {
-  local rest="$1" want="$2" line id n
-  while [ -n "$rest" ]; do
-    case "$rest" in
-      *$'\n'*) line="${rest%%$'\n'*}" rest="${rest#*$'\n'}" ;;
-      *) line="$rest" rest='' ;;
+# A pin line split into the caller's NAMEs, in order — the key, then the seven
+# fields of the state with their `=` taken off — and as many as are named: `-` skips
+# one. Non-zero, with nothing assigned, when LINE is not a pin line. One split on
+# the tab and one copy per field, linear in the line; `set -f` because a word of a
+# split is also a glob, and a surface of `*` is a `*`. Its locals are spelled so
+# that no caller of this module names one of them ([112]'s reason for `__`).
+tracker__pin_split() {
+  local IFS=$'\t' __pin_f __pin_i=1 __pin_n
+  set -f
+  __pin_f=($1)
+  set +f
+  [ "${#__pin_f[@]}" = 8 ] || return 1
+  while [ "$__pin_i" -lt 8 ]; do
+    case "${__pin_f[__pin_i]}" in
+      =*) ;;
+      *) return 1 ;;
     esac
-    id="$line"
-    for n in 1 2 3 4 5 6 7; do
-      case "$id" in
-        *$'\t'*) id="${id#*$'\t'}" ;;
-        *) id='' ;;
-      esac
-    done
-    if [ -n "$id" ] && [ "$id" = "$want" ]; then
-      printf '%s\n' "$line"
-      return 0
+    __pin_i=$((__pin_i + 1))
+  done
+  shift
+  __pin_i=0
+  for __pin_n in "$@"; do
+    if [ "$__pin_n" != - ]; then
+      if [ "$__pin_i" = 0 ]; then
+        printf -v "$__pin_n" '%s' "${__pin_f[0]}"
+      else
+        printf -v "$__pin_n" '%s' "${__pin_f[__pin_i]#=}"
+      fi
     fi
+    __pin_i=$((__pin_i + 1))
+  done
+  return 0
+}
+
+# The id of the pin line LINE, into the caller's NAME; non-zero when LINE is not one.
+tracker__pin_line_id() {
+  tracker__pin_split "$1" - - - - - - - "$2"
+}
+
+# The pin line of one ticket in PIN: into the caller's NAME when one is given, on
+# stdout otherwise; non-zero when PIN carries none.
+#
+# PIN is cut once into its lines, and each line is asked whether it ends in that id
+# ([126]). It used to be walked by expansion — `${rest#*$'\n'}` a line at a time —
+# and every step copied what was left of the pin: one search was the square of the
+# pin, and the pilot's comparison, a search per ticket, its cube. 57 s a pass at
+# 125 tickets, 387 s at 250, on odysseus' own tracker (`sondes/passe-10-12/q1`).
+# The id is in quotes in the pattern, so a `*` or a `[` in it is itself; it is the
+# last field and behind its `=`, so `01-a` is never found at the end of `101-a`.
+#
+# Into an array of its own, never `PROC_LINES`: the dispatcher asks this on every
+# write (`tracker__census`), and a caller walking a `PROC_LINES` of its own around
+# a write would find the list replaced under it. Nothing is called from in here,
+# which is what makes the `IFS` of this function nobody else's.
+tracker__pin_find() {
+  local __want="$2" __line __lines IFS=$'\n'
+  set -f
+  __lines=($1)
+  set +f
+  for __line in ${__lines[@]+"${__lines[@]}"}; do
+    case "$__line" in
+      *$'\t='"$__want")
+        if [ -n "${3:-}" ]; then
+          printf -v "$3" '%s' "$__line"
+        else
+          printf '%s\n' "$__line"
+        fi
+        return 0
+        ;;
+    esac
   done
   return 1
 }
@@ -978,60 +1068,55 @@ tracker__pin_find() {
 # the follow pinned `*` — so a scope-guard reading the pin would have read the
 # forgery all the same. The surface is the contract of a ticket as this run took
 # it or created it, and only that; what the follow saw instead is said there.
+#
+# Without a fork per line ([126]): ~2–3 ms each, at every follow and every landing.
 tracker__pin_merge() {
-  local pin="$1" new="$2" line id fresh ids=$'\n' out='' put
+  local pin="$1" new="$2" line id ids=$'\n' used=$'\n' out='' put
   proc_lines "$new"
   for line in ${PROC_LINES[@]+"${PROC_LINES[@]}"}; do
-    id="$(tracker__pin_line_id "$line")" || continue
+    tracker__pin_line_id "$line" id || continue
     ids="$ids$id"$'\n'
   done
   proc_lines "$pin"
   for line in ${PROC_LINES[@]+"${PROC_LINES[@]}"}; do
-    id="$(tracker__pin_line_id "$line")" || continue
+    tracker__pin_line_id "$line" id || continue
     case "$ids" in
       *$'\n'"$id"$'\n'*)
-        put="$(tracker__pin_find "$new" "$id")" || put="$line"
-        put="$(tracker__pin_surface_kept "$line" "$put")"
-        out="$out$put"$'\n'
-        ids="${ids/$'\n'"$id"$'\n'/$'\n'}"
+        case "$used" in
+          *$'\n'"$id"$'\n'*) ;;
+          *)
+            tracker__pin_find "$new" "$id" put || put="$line"
+            tracker__pin_surface_kept "$line" "$put" put || :
+            out="$out$put"$'\n'
+            used="$used$id"$'\n'
+            continue
+            ;;
+        esac
         ;;
-      *) out="$out$line"$'\n' ;;
     esac
+    out="$out$line"$'\n'
   done
   proc_lines "$new"
   for line in ${PROC_LINES[@]+"${PROC_LINES[@]}"}; do
-    id="$(tracker__pin_line_id "$line")" || continue
-    case "$ids" in
-      *$'\n'"$id"$'\n'*)
+    tracker__pin_line_id "$line" id || continue
+    case "$used" in
+      *$'\n'"$id"$'\n'*) ;;
+      *)
         out="$out$line"$'\n'
-        ids="${ids/$'\n'"$id"$'\n'/$'\n'}"
+        used="$used$id"$'\n'
         ;;
     esac
   done
   printf '%s' "$out"
 }
 
-# The pin line NEW, with the `Write-surface` of the pin line WAS: field six of a
-# pin line, after the key and four fields. By expansion — both are lines this
-# module wrote, and a line always carries its seven tabs.
+# The pin line NEW with the `Write-surface` of the pin line WAS, into the caller's
+# NAME; non-zero, with nothing assigned, when either is not a pin line.
 tracker__pin_surface_kept() {
-  local was="$1" new="$2" head='' rest n
-  rest="$was"
-  for n in 1 2 3 4 5; do rest="${rest#*$'\t'}"; done
-  was="${rest%%$'\t'*}"
-  rest="$new"
-  for n in 1 2 3 4 5; do
-    head="$head${rest%%$'\t'*}"$'\t'
-    rest="${rest#*$'\t'}"
-  done
-  printf '%s' "$head$was"$'\t'"${rest#*$'\t'}"
-}
-
-# The `Write-surface` of a state line (no key): field five.
-tracker__state_surface() {
-  local rest="$1" n
-  for n in 1 2 3 4; do rest="${rest#*$'\t'}"; done
-  printf '%s' "${rest%%$'\t'*}"
+  local __k __s __e __f __b __w __d __i __was
+  tracker__pin_split "$1" - - - - - __was || return 1
+  tracker__pin_split "$2" __k __s __e __f __b __w __d __i || return 1
+  printf -v "$3" '%s\t=%s\t=%s\t=%s\t=%s\t=%s\t=%s\t=%s' "$__k" "$__s" "$__e" "$__f" "$__b" "$__was" "$__d" "$__i"
 }
 
 # One finding, kept for the caller to say.
@@ -1048,31 +1133,28 @@ tracker_pin_posed() {
 # The pinned state line of a ticket — the access [117]'s readers use, and never
 # the variable.
 tracker_pin_line() {
-  local line
+  local line s e f b w d id
   tracker_pin_posed || return 1
-  line="$(tracker__pin_find "$TRACKER__PIN" "${1:-}")" || return 1
-  printf '%s\n' "${line#*$'\t'}"
+  tracker__pin_find "$TRACKER__PIN" "${1:-}" line || return 1
+  tracker__pin_split "$line" - s e f b w d id || return 1
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$s" "$e" "$f" "$b" "$w" "$d" "$id"
 }
 
 # One pinned field of a ticket, by the name `tracker_field` takes. Non-zero when
 # nothing pinned it, which a reader must not read as an empty field.
 tracker_pin_field() {
-  local line rest n
-  line="$(tracker_pin_line "${1:-}")" || return 1
+  local line value
+  tracker_pin_posed || return 1
+  tracker__pin_find "$TRACKER__PIN" "${1:-}" line || return 1
   case "${2:-}" in
-    Status) n=1 ;;
-    Escalation) n=2 ;;
-    Failures) n=3 ;;
-    'Blocked by') n=4 ;;
-    Write-surface) n=5 ;;
+    Status) tracker__pin_split "$line" - value ;;
+    Escalation) tracker__pin_split "$line" - - value ;;
+    Failures) tracker__pin_split "$line" - - - value ;;
+    'Blocked by') tracker__pin_split "$line" - - - - value ;;
+    Write-surface) tracker__pin_split "$line" - - - - - value ;;
     *) return 1 ;;
-  esac
-  rest="$line"
-  while [ "$n" -gt 1 ]; do
-    rest="${rest#*$'\t'}"
-    n=$((n - 1))
-  done
-  printf '%s\n' "${rest%%$'\t'*}"
+  esac || return 1
+  printf '%s\n' "$value"
 }
 
 # The ids the pin carries, one per line.
@@ -1081,7 +1163,7 @@ tracker_pin_ids() {
   tracker_pin_posed || return 0
   proc_lines "$TRACKER__PIN"
   for line in ${PROC_LINES[@]+"${PROC_LINES[@]}"}; do
-    id="$(tracker__pin_line_id "$line")" || continue
+    tracker__pin_line_id "$line" id || continue
     printf '%s\n' "$id"
   done
 }
@@ -1131,81 +1213,64 @@ tracker_pin_ids() {
 # for [27]'s reason. The forge resolves `01-wrong` to ticket 01 where this blocks;
 # stricter, and written here rather than discovered.
 tracker_pin_frontier() {
-  local rest line state id ids=$'\n' statuses=$'\n' status blocked n
+  local line status blocked id ids=$'\n' resolved=$'\n' k=0 n=0
+  local f_status f_blocked f_id
   tracker_pin_posed || return 1
-  # Walked by expansion, twice, and never through `proc_lines`: the resolution
-  # below walks lists of its own.
-  rest="$TRACKER__PIN"
-  while [ -n "$rest" ]; do
-    case "$rest" in
-      *$'\n'*) line="${rest%%$'\n'*}" rest="${rest#*$'\n'}" ;;
-      *) line="$rest" rest='' ;;
-    esac
-    state="${line#*$'\t'}"
-    id="$state"
-    for n in 1 2 3 4 5 6; do id="${id#*$'\t'}"; done
+  # Cut once, and each line split once ([126]): it was walked by expansion, twice,
+  # and every step copied what was left of the pin. The fields are kept by index
+  # for the second half, so no line is split twice.
+  proc_lines "$TRACKER__PIN"
+  for line in ${PROC_LINES[@]+"${PROC_LINES[@]}"}; do
+    tracker__pin_split "$line" - status - - blocked - - id || continue
     [ -n "$id" ] || continue
     ids="$ids$id"$'\n'
-    statuses="$statuses${state%%$'\t'*}"$'\t'"$id"$'\n'
+    # Only whether a blocker is resolved is ever asked, so only those are kept:
+    # a status is a field a session can lengthen, and every blocker is looked up here.
+    [ "$status" != resolved ] || resolved="$resolved"resolved$'\t'"$id"$'\n'
+    f_status[k]="$status" f_blocked[k]="$blocked" f_id[k]="$id"
+    k=$((k + 1))
   done
-  rest="$TRACKER__PIN"
-  while [ -n "$rest" ]; do
-    case "$rest" in
-      *$'\n'*) line="${rest%%$'\n'*}" rest="${rest#*$'\n'}" ;;
-      *) line="$rest" rest='' ;;
-    esac
-    state="${line#*$'\t'}"
-    status="${state%%$'\t'*}"
-    [ "$status" = ready-for-agent ] || continue
-    blocked="$state"
-    for n in 1 2 3; do blocked="${blocked#*$'\t'}"; done
-    blocked="${blocked%%$'\t'*}"
-    id="$state"
-    for n in 1 2 3 4 5 6; do id="${id#*$'\t'}"; done
-    [ -n "$id" ] || continue
-    tracker__pin_unblocked "$blocked" "$ids" "$statuses" || continue
-    printf '%s\n' "$id"
+  while [ "$n" -lt "$k" ]; do
+    if [ "${f_status[n]}" = ready-for-agent ] &&
+      tracker__pin_unblocked "${f_blocked[n]}" "$ids" "$resolved"; then
+      printf '%s\n' "${f_id[n]}"
+    fi
+    n=$((n + 1))
   done
   return 0
 }
 
 # Whether every dependency BLOCKED names is one of IDS that STATUSES
 # (`status<TAB>id` lines) carries as resolved. Split on commas and blanks, as both
-# adapters split it, and never by an unquoted expansion: a `*` in a field a session
-# can write would be a glob against the pilot's working directory.
+# adapters split it — once, into an array of its own ([126]: it was a walk by
+# expansion, and a `Blocked by:` is a field a session can lengthen) — with `set -f`:
+# a `*` in that field would otherwise be a glob against the pilot's working
+# directory. Nothing is called from in here, so the `IFS` is nobody else's.
+#
+# A dependency is looked up by patterns against the whole lists, never by walking
+# them: an exact id; or two ids named `<dep>-…`, which is ambiguous and blocks; or
+# one, which is the one `resolved<TAB><dep>-` can then only be about.
 tracker__pin_unblocked() {
-  local raw="$1" ids="$2" statuses="$3" rest dep hit count id irest
-  raw="${raw//,/ }"
-  rest="$raw "
-  while [ -n "$rest" ]; do
-    dep="${rest%% *}"
-    rest="${rest#* }"
+  local ids=$'\n'"$2"$'\n' statuses=$'\n'"$3"$'\n' dep want deps IFS=$', \t\n'
+  set -f
+  deps=($1)
+  set +f
+  for dep in ${deps[@]+"${deps[@]}"}; do
     case "$dep" in
       [0-9]*) ;;
       *) continue ;; # "None", prose, punctuation
     esac
-    dep="${dep%.md}"
-    case $'\n'"$ids"$'\n' in
-      *$'\n'"$dep"$'\n'*) hit="$dep" ;;
-      *)
-        hit='' count=0
-        irest="$ids"
-        # The last line may come without its newline, and `${irest#*$'\n'}` would
-        # then hand back the same string for ever.
-        while [ -n "$irest" ]; do
-          case "$irest" in
-            *$'\n'*) id="${irest%%$'\n'*}" irest="${irest#*$'\n'}" ;;
-            *) id="$irest" irest='' ;;
-          esac
-          case "$id" in
-            "$dep"-*) hit="$id" count=$((count + 1)) ;;
-          esac
-        done
-        [ "$count" = 1 ] || return 1
-        ;;
+    case "$dep" in
+      *.md) dep="${dep%.md}" ;;
     esac
-    case $'\n'"$statuses"$'\n' in
-      *$'\n'resolved$'\t'"$hit"$'\n'*) ;;
+    case "$ids" in
+      *$'\n'"$dep"$'\n'*) want="$dep"$'\n' ;;
+      *$'\n'"$dep"-*$'\n'"$dep"-*) return 1 ;;
+      *$'\n'"$dep"-*) want="$dep"- ;;
+      *) return 1 ;;
+    esac
+    case "$statuses" in
+      *$'\n'resolved$'\t'"$want"*) ;;
       *) return 1 ;;
     esac
   done
@@ -1233,7 +1298,7 @@ tracker__pin_unblocked() {
 # make a text with the digest the pin holds; that is written at its row in
 # `docs/frontiere-de-confiance.md`.
 tracker_pin_read() {
-  local id="${1:-}" body rc=0 line digest n
+  local id="${1:-}" body rc=0 line pinned digest
   TRACKER_PIN_TEXT=''
   [ -n "$id" ] || return 2
   body="$(tracker_read_ticket "$id" 2>/dev/null)" || rc=$?
@@ -1242,10 +1307,10 @@ tracker_pin_read() {
     *) return 2 ;;
   esac
   if tracker_pin_posed; then
-    line="$(tracker_pin_line "$id")" || return 1
-    for n in 1 2 3 4 5; do line="${line#*$'\t'}"; done
+    tracker__pin_find "$TRACKER__PIN" "$id" line || return 1
+    tracker__pin_split "$line" - - - - - - pinned || return 1
     digest="$(printf '%s\n' "$body" | cksum | awk '{ print $1 "." $2 }')"
-    [ "$digest" = "${line%%$'\t'*}" ] || return 1
+    [ "$digest" = "$pinned" ] || return 1
   fi
   TRACKER_PIN_TEXT="$body"
   return 0
@@ -1280,15 +1345,18 @@ tracker_text_field() {
 # It opens a bracket on every ticket it pinned: the sweep of [12] writes next, and
 # it writes what this just read.
 tracker_pin_take() {
-  local snap key state line pin='' ids
+  local snap key id line pin='' ids
   TRACKER__PIN_POSED=0
   tracker_cache_prime 2>/dev/null || true
   snap="$(tracker_snapshot 2>/dev/null)" || snap=''
-  state="$(tracker_state)" || return 1
+  # `tracker_state`'s refusals, kept: a listing refused, or any one read.
+  ids="$(tracker_ids)" || return 1
   key=-
   [ -z "$snap" ] || key="$(tracker__snap_key "$snap")"
-  proc_lines "$state"
-  for line in ${PROC_LINES[@]+"${PROC_LINES[@]}"}; do
+  proc_lines "$ids"
+  for id in ${PROC_LINES[@]+"${PROC_LINES[@]}"}; do
+    [ -n "$id" ] || continue
+    tracker__state_pinned "$id" line || return 1
     pin="$pin$key"$'\t'"$line"$'\n'
   done
   TRACKER__PIN="$pin"
@@ -1341,7 +1409,7 @@ tracker_pin_hold() {
 # comparison, once a pass, before the frontier is read. Non-zero when the tracker
 # would not list its tickets: nothing was compared, and that is said.
 tracker_pin_hold_all() {
-  local skip=$'\n'"${1:-}"$'\n' now_ids id ids
+  local skip=$'\n'"${1:-}"$'\n' now_ids id ids=$'\n' line
   TRACKER_PIN_UNKNOWN=''
   tracker_pin_posed || return 0
   tracker_cache_prime 2>/dev/null || true
@@ -1351,17 +1419,22 @@ tracker_pin_hold_all() {
     tracker__pin_say - tracker-drift 'the tracker would not list its tickets, so nothing this run pinned could be compared with what it says now — in particular, not that it says what this run pinned'
     return 1
   fi
-  ids="$(tracker_pin_ids)"
-  proc_lines "$ids"
-  for id in ${PROC_LINES[@]+"${PROC_LINES[@]}"}; do
+  # The pin cut once, and each ticket compared with the line it was found on
+  # ([126]): a search of the pin per ticket was the cube of the tracker. The `for`
+  # has its words before the first comparison, so the `PROC_LINES` a comparison
+  # replaces is not the one this walks.
+  proc_lines "$TRACKER__PIN"
+  for line in ${PROC_LINES[@]+"${PROC_LINES[@]}"}; do
+    tracker__pin_line_id "$line" id || continue
+    ids="$ids$id"$'\n'
     case "$skip" in *$'\n'"$id"$'\n'*) continue ;; esac
     TRACKER__HELD="$TRACKER__HELD$id"$'\n'
-    tracker__pin_keep "$id" "$now_ids"
+    tracker__pin_keep "$id" "$now_ids" "$line"
   done
   proc_lines "$now_ids"
   for id in ${PROC_LINES[@]+"${PROC_LINES[@]}"}; do
     case "$skip" in *$'\n'"$id"$'\n'*) continue ;; esac
-    case $'\n'"$ids"$'\n' in *$'\n'"$id"$'\n'*) continue ;; esac
+    case "$ids" in *$'\n'"$id"$'\n'*) continue ;; esac
     TRACKER__HELD="$TRACKER__HELD$id"$'\n'
     TRACKER_PIN_UNKNOWN="$TRACKER_PIN_UNKNOWN$id"$'\n'
   done
@@ -1371,14 +1444,14 @@ tracker_pin_hold_all() {
 # One ticket, compared with the pin and put back. Every divergence is a line,
 # field by field and both values cited — a human who edited that ticket in the
 # night finds what they wrote there, and nowhere else, since the ticket itself
-# is put back.
+# is put back. WAS is its pin line when the caller already has it in hand
+# (`tracker_pin_hold_all`), and is looked up otherwise.
 tracker__pin_keep() {
-  local id="$1" now_ids="$2" was key snap now rc=0 said=0 after
+  local id="$1" now_ids="$2" was="${3:-}" key now rc=0 said=0
   local w_status w_esc w_fail w_block w_surface w_digest
   local n_status n_esc n_fail n_block n_surface n_digest
-  was="$(tracker__pin_find "$TRACKER__PIN" "$id")" || return 0
-  key="${was%%$'\t'*}"
-  was="${was#*$'\t'}"
+  [ -n "$was" ] || tracker__pin_find "$TRACKER__PIN" "$id" was || return 0
+  tracker__pin_split "$was" key w_status w_esc w_fail w_block w_surface w_digest || return 0
 
   case $'\n'"$now_ids"$'\n' in
     *$'\n'"$id"$'\n'*) ;;
@@ -1390,14 +1463,14 @@ tracker__pin_keep() {
     return 0
   fi
 
-  if ! now="$(tracker_state_of "$id")"; then
+  if ! tracker__state_pinned "$id" now; then
     tracker__pin_say "$id" 'tracker-drift unreadable' "$id could not be read from the tracker, so nothing here can say whether it still reads as this run pinned it — and nothing is put back on a state nobody read."
     return 0
   fi
+  now="$key"$'\t'"$now"
   [ "$now" != "$was" ] || return 0
 
-  tracker__pin_fields "$was" w_status w_esc w_fail w_block w_surface w_digest
-  tracker__pin_fields "$now" n_status n_esc n_fail n_block n_surface n_digest
+  tracker__pin_split "$now" - n_status n_esc n_fail n_block n_surface n_digest
   tracker__pin_named "$id" status Status "$w_status" "$n_status" && said=1
   tracker__pin_named "$id" escalation Escalation "$w_esc" "$n_esc" && said=1
   tracker__pin_named "$id" failures Failures "$w_fail" "$n_fail" && said=1
@@ -1409,17 +1482,6 @@ tracker__pin_keep() {
   tracker__pin_put_back "$id" "$key" "$was" || true
 }
 
-# Split a state line into six names of the caller. By expansion: a field may be
-# empty, and `proc_split` would close the gap ([112]).
-tracker__pin_fields() {
-  local rest="$1" name
-  shift
-  for name in "$@"; do
-    printf -v "$name" '%s' "${rest%%$'\t'*}"
-    rest="${rest#*$'\t'}"
-  done
-}
-
 # Said when the field moved; non-zero when it did not.
 tracker__pin_named() {
   local id="$1" word="$2" field="$3" was="$4" now="$5"
@@ -1428,10 +1490,10 @@ tracker__pin_named() {
   return 0
 }
 
-# Put one ticket back from the snapshot its pin line names, and check that it
-# now reads as pinned. Said when it could not be.
+# Put one ticket back from the snapshot its pin line WAS names (KEY), and check
+# that it now reads as pinned. Said when it could not be.
 tracker__pin_put_back() {
-  local id="$1" key="$2" was="$3" snap after
+  local id="$1" key="$2" was="$3" snap after=''
   if [ "$key" = - ] || ! snap="$(tracker__snap_text "$key")"; then
     tracker__pin_say "$id" 'tracker-drift restore-failed' "$id could not be put back: this backend took no snapshot this run could restore it from, so it is where it was left, and nothing judged what it says."
     return 1
@@ -1440,8 +1502,8 @@ tracker__pin_put_back() {
     tracker__pin_say "$id" 'tracker-drift restore-failed' "$id could not be put back to what this run pinned — the backend refused the restore. It is where it was left, and nothing judged what it says."
     return 1
   fi
-  after="$(tracker_state_of "$id")" || after=''
-  if [ "$after" != "$was" ]; then
+  tracker__state_pinned "$id" after || after=''
+  if [ "$key"$'\t'"$after" != "$was" ]; then
     tracker__pin_say "$id" 'tracker-drift restore-failed' "$id was put back from what this run pinned and still does not read as pinned — something wrote it again in between, or the snapshot did not hold what the pin says. It is where it was left."
     return 1
   fi
@@ -1457,7 +1519,7 @@ tracker__pin_put_back() {
 # divergence at the next comparison and says so, which is loud and wrong, and is
 # what a tracker that stopped answering in the middle of a write costs.
 tracker_pin_follow() {
-  local id snap key line lines='' seen=$'\n' pinned now
+  local id snap key state line lines='' seen=$'\n' was pinned now
   tracker_pin_posed || return 0
   TRACKER__OPEN=0
   TRACKER__HELD=''
@@ -1469,21 +1531,22 @@ tracker_pin_follow() {
     [ -n "$id" ] || continue
     case "$seen" in *$'\n'"$id"$'\n'*) continue ;; esac
     seen="$seen$id"$'\n'
-    if ! line="$(tracker_state_of "$id")"; then
+    if ! tracker__state_pinned "$id" state; then
       tracker__pin_say "$id" 'tracker-drift unreadable' "$id could not be read back after this run wrote it, so this run's pin still holds what it said before — and the next comparison will read this run's own write as somebody else's."
       continue
     fi
+    line="$key"$'\t'"$state"
     # A surface that moved between the hold and here is not this run's write
     # ([117]): the merge keeps the pinned one, and this says what was read instead.
     # The tracker keeps it — the snapshot just taken holds it, so no remise can
     # reach it — and every comparison of this ticket after this one says it again.
-    if pinned="$(tracker_pin_field "$id" Write-surface)"; then
-      now="$(tracker__state_surface "$line")"
+    if tracker__pin_find "$TRACKER__PIN" "$id" was && tracker__pin_split "$was" - - - - - pinned; then
+      tracker__pin_split "$line" - - - - - now || now=''
       if [ "$now" != "$pinned" ]; then
         tracker__pin_say "$id" 'tracker-drift write-surface' "$id reads \`Write-surface: ${now:-nothing}\` where this run pinned \`${pinned:-nothing}\`, and it moved between a write of this run and its reading back — no write of this run touches that field. This run goes on judging $id against what it pinned; the tracker keeps what was written there, and the next comparison of $id says so again."
       fi
     fi
-    lines="$lines$key"$'\t'"$line"$'\n'
+    lines="$lines$line"$'\n'
     case $'\n'"$TRACKER__WROTE" in
       *$'\n'"$id"$'\n'*) ;;
       *) TRACKER__WROTE="$TRACKER__WROTE$id"$'\n' ;;
@@ -1503,7 +1566,7 @@ tracker_pin_follow() {
 # failure policy, and a ticket written during it is put back here, before the
 # answer carries it.
 tracker_pin_answer() {
-  local line id lines='' key
+  local line id lines='' key this
   TRACKER_PIN_LINES=''
   TRACKER_PIN_SNAP=''
   tracker_pin_posed || return 0
@@ -1514,9 +1577,10 @@ tracker_pin_answer() {
   tracker_pin_follow "$@"
   key=''
   for id in "$@"; do
-    line="$(tracker__pin_find "$TRACKER__PIN" "$id")" || continue
-    [ -n "$key" ] || key="${line%%$'\t'*}"
-    [ "${line%%$'\t'*}" = "$key" ] || continue
+    tracker__pin_find "$TRACKER__PIN" "$id" line || continue
+    tracker__pin_split "$line" this || continue
+    [ -n "$key" ] || key="$this"
+    [ "$this" = "$key" ] || continue
     lines="$lines$line"$'\n'
   done
   [ -n "$lines" ] || return 0
@@ -1534,21 +1598,21 @@ tracker_pin_answer() {
 # iteration's own nor one the pin does not carry is not one a fork writes ([115]:
 # a fork writes its ticket and the ids it creates), and it alone is refused.
 tracker_pin_land() {
-  local ticket="$1" lines="$2" snap="${3:-}" key line id ok=''
+  local ticket="$1" lines="$2" snap="${3:-}" key line id ok='' this
   tracker_pin_posed || return 0
   [ -n "$lines" ] || return 0
   key=-
   [ -z "$snap" ] || key="$(tracker__snap_key "$snap")"
   proc_lines "$lines"
   for line in ${PROC_LINES[@]+"${PROC_LINES[@]}"}; do
-    if ! id="$(tracker__pin_line_id "$line")" || [ "${line%%$'\t'*}" != "$key" ]; then
+    if ! tracker__pin_split "$line" this || [ "$this" != "$key" ]; then
       tracker__pin_say "$ticket" 'tracker-drift answer' "the iteration on $ticket handed back a reading of the tracker that does not hold together, so none of it is pinned: what it wrote reads as somebody else's at the next comparison, and is put back there."
       return 1
     fi
   done
   proc_lines "$lines"
   for line in ${PROC_LINES[@]+"${PROC_LINES[@]}"}; do
-    id="$(tracker__pin_line_id "$line")" || continue
+    tracker__pin_line_id "$line" id || continue
     if [ "$id" != "$ticket" ] && tracker__pin_find "$TRACKER__PIN" "$id" >/dev/null; then
       tracker__pin_say "$id" 'tracker-drift answer' "the iteration on $ticket handed back $id, a ticket this run had pinned and that iteration was not on — a fork writes its own ticket and the ones it creates — so that line is not pinned."
       continue

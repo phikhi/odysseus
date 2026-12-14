@@ -737,7 +737,7 @@ loop__record() {
 # half-written answer with an outcome in it would be a verdict nobody vouches for.
 loop__answer() {
   local outcome="$1" posture="${2:-}" turns="${3:-}" cost="${4:-}" tokens="${5:-}"
-  local action="${6:-}" rollback="${7:-}" rest="${8:-}" lesson="${9:-}" line subject said
+  local action="${6:-}" rollback="${7:-}" witness="${8:-}" lesson="${9:-}" line subject said
   local brief="${10:-}" sighting="${11:-}" tracker="${12:-}" kind id path supersedes gist name
   local lines snap
   loop__record posture "$posture" || return 1
@@ -746,11 +746,10 @@ loop__answer() {
   loop__record tokens "$tokens" || return 1
   loop__record action "$action" || return 1
   loop__record rollback-failed "$rollback" || return 1
-  while [ -n "$rest" ]; do
-    case "$rest" in
-      *$'\n'*) line="${rest%%$'\n'*}" rest="${rest#*$'\n'}" ;;
-      *) line="$rest" rest='' ;;
-    esac
+  # Split and never walked by expansion ([126]): a witness line per ticket a
+  # survivor forged, and nothing bounds how many it forges.
+  proc_lines "$witness"
+  for line in ${PROC_LINES[@]+"${PROC_LINES[@]}"}; do
     subject="${line%%$'\t'*}"
     said=''
     [ "$subject" = "$line" ] || said="${line#*$'\t'}"
@@ -786,15 +785,13 @@ loop__answer() {
 # One witness's lines, said and kept for the answer ([98]): each line of LINES is
 # `subject<TAB>outcome<TAB>message`; the message is said on this iteration's output
 # and `subject<TAB>outcome` is appended to `drift`, a local of `loop__iterate` — the
-# arrangement `loop__finish` documents for the run's counters, one frame down. Split
-# by expansion, never through a heredoc ([108]).
+# arrangement `loop__finish` documents for the run's counters, one frame down. Split,
+# never through a heredoc ([108]) and never walked by expansion ([126]): nothing
+# bounds how many lines a witness says.
 loop__drift_take() {
-  local rest="${1:-}" line subject said message
-  while [ -n "$rest" ]; do
-    case "$rest" in
-      *$'\n'*) line="${rest%%$'\n'*}" rest="${rest#*$'\n'}" ;;
-      *) line="$rest" rest='' ;;
-    esac
+  local line subject said message
+  proc_lines "${1:-}"
+  for line in ${PROC_LINES[@]+"${PROC_LINES[@]}"}; do
     subject="${line%%$'\t'*}"
     [ -n "$subject" ] || continue
     said='' message=''
@@ -826,13 +823,12 @@ loop__journal_finding() {
 # hands its own over in its answer instead (`loop__drift_take`), because the
 # journal is this shell's to write ([10]).
 loop__pin_said() {
-  local rest="$TRACKER_PIN_SAID" line subject said message
+  local said_all="$TRACKER_PIN_SAID" line subject said message
   TRACKER_PIN_SAID=''
-  while [ -n "$rest" ]; do
-    case "$rest" in
-      *$'\n'*) line="${rest%%$'\n'*}" rest="${rest#*$'\n'}" ;;
-      *) line="$rest" rest='' ;;
-    esac
+  # Split, never walked by expansion ([126]): a line per ticket the comparison put
+  # back, and a pass compares every ticket the tracker holds.
+  proc_lines "$said_all"
+  for line in ${PROC_LINES[@]+"${PROC_LINES[@]}"}; do
     subject="${line%%$'\t'*}"
     [ -n "$subject" ] || continue
     line="${line#*$'\t'}"
@@ -1949,7 +1945,7 @@ loop__reap() {
 loop__finish() {
   local ticket="$1" back="$2" n="$3" tree="$4" pin="$5" outcome='' posture=''
   local turns='' cost='' tokens='' action='' rollback='' drift='' line key value
-  local rest subject said seen=' ' after=0 forged='' lesson='' brief='' sighting=''
+  local subject said seen=' ' after=0 forged='' lesson='' brief='' sighting=''
   local tracker='' tlines tsnap
 
   # The answer, read once and the read end closed at once, before this function
@@ -2091,8 +2087,9 @@ loop__finish() {
   # A loop in this shell and never a pipe, for the reason the reclaim loop above
   # spells out: `loop_journal_append` keeps the run's own copy of the journal in a
   # variable of this process, and the right-hand side of a pipeline is a subshell
-  # that would take that copy away with it. And by expansion, not through a heredoc
-  # ([108]): these subjects are on their way into `run.log`.
+  # that would take that copy away with it. And not through a heredoc ([108]):
+  # these subjects are on their way into `run.log`. Split, and never walked by
+  # expansion ([126]): a line per ticket a survivor forged, which nothing bounds.
   #
   # **These lines are the pilot's own writing, and that is the one thing the
   # channel changes about them.** Until [98] a session could create the file they
@@ -2100,12 +2097,8 @@ loop__finish() {
   # subject it chose — written by the pilot, so inside the journal's witness ([10]),
   # which therefore had nothing to say. What reaches here now is what the iteration
   # wrote on a channel no session holds.
-  rest="$drift"
-  while [ -n "$rest" ]; do
-    case "$rest" in
-      *$'\n'*) line="${rest%%$'\n'*}" rest="${rest#*$'\n'}" ;;
-      *) line="$rest" rest='' ;;
-    esac
+  proc_lines "$drift"
+  for line in ${PROC_LINES[@]+"${PROC_LINES[@]}"}; do
     subject="${line%%$'\t'*}"
     [ -n "$subject" ] || continue
     said=''

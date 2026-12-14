@@ -5761,6 +5761,8 @@ BEGIN { SQ = sprintf("%c", 39); DQ = "\""; BS = "\\"; state = "C"; top = 0; here
   }
   out = ""
   cont = 0
+  dqat = -1
+  dqname = ""
   n = length(line)
   i = 1
   while (i <= n) {
@@ -5772,17 +5774,18 @@ BEGIN { SQ = sprintf("%c", 39); DQ = "\""; BS = "\\"; state = "C"; top = 0; here
       if (c == BS) { if (i == n) { cont = 1 }; i += 2; continue }
       if (three == "$((") { i = skiparith(line, i, n); continue }
       if (two == "$(") { top++; stack[top] = "D"; state = "C"; out = out " $("; i += 2; continue }
+      if (walks && two == "${" && i == dqat + 1) walkstep(line, i, n, dqname)
       if (c == DQ) state = "C"
       i++
       continue
     }
     if (c == BS) { if (i == n) { cont = 1 } else { out = out " " }; i += 2; continue }
     if (three == "$((") { i = skiparith(line, i, n); out = out " "; continue }
-    if (two == "${") { i = skipbrace(line, i, n); out = out " "; continue }
+    if (two == "${") { if (walks) walkstep(line, i, n, assigned(out)); i = skipbrace(line, i, n); out = out " "; continue }
     if (two == "$(") { top++; stack[top] = "C"; out = out " $("; i += 2; continue }
     if (c == ")" && top > 0) { state = stack[top]; top--; out = out " "; i++; continue }
     if (c == SQ) { state = "S"; out = out " "; i++; continue }
-    if (c == DQ) { state = "D"; out = out " "; i++; continue }
+    if (c == DQ) { if (walks) { dqname = assigned(out); dqat = i }; state = "D"; out = out " "; i++; continue }
     if (c == "#" && (i == 1 || substr(line, i - 1, 1) ~ /[ \t;&|(]/)) break
     if (three == "<<<") { out = out (marks ? " <<<HERESTRING:" FNR " " : " "); i += 3; continue }
     if (two == "<<") {
@@ -5844,6 +5847,28 @@ function bodysubs(s,   n, i, c, two, r, j) {
     i++
   }
   return r
+}
+# The name a line of code is assigning to, when what comes next is its value: a
+# word at the end of what was read so far, right before an `=`. Never one behind a
+# `$`, which is an expansion and assigns nothing.
+function assigned(s,   m) {
+  if (!match(s, /(^|[^A-Za-z0-9_$])[A-Za-z_][A-Za-z0-9_]*=$/)) return ""
+  m = substr(s, RSTART, RLENGTH - 1)
+  sub(/^[^A-Za-z_]/, "", m)
+  return m
+}
+# One step of a walk by expansion ([126]): NAME given the expansion of itself with
+# everything up to the first newline taken off the front, `${NAME#*$'\n'}`. The
+# newline spelled `$'\n'` or held by a variable, whichever variable: what one holds
+# is not something a reading of the source can know, so every variable counts.
+function walkstep(s, i, n, name,   j, b, pre, sep) {
+  if (name == "") return
+  j = skipbrace(s, i, n)
+  b = substr(s, i, j - i)
+  pre = "${" name "#*"
+  if (substr(b, 1, length(pre)) != pre || substr(b, length(b), 1) != "}") return
+  sep = substr(b, length(pre) + 1, length(b) - length(pre) - 1)
+  if (sep == "$" SQ "\\n" SQ || sep ~ /^"?\$\{?[A-Za-z_][A-Za-z0-9_]*\}?"?$/) out = out " WALK:" FNR ":" name " "
 }
 function skiparith(s, i, n,   d, c) {
   d = 0
@@ -6127,6 +6152,157 @@ PLANTED
     heredoc done heredoc read here-string read here-string cat heredoc awk heredoc planted_open)"
   assert_equal "$(printf '%s\n' "$found" | awk -F'\t' '$2 == "heredoc" && $3 == "cat"' | cut -f1)" "$(printf '%s\n' \
     planted.sh:17 planted.sh:21)"
+}
+
+# ── [126] no list is walked by expansion that nothing bounds ────────────────
+#
+# [108] took the heredocs out and walked a list by expansion instead —
+# `line="${rest%%$'\n'*}" rest="${rest#*$'\n'}"` — and wrote the price above
+# `proc_lines`: every step copies what is left of the list, so the walk is the
+# square of the list's whole length, not of a line's. "So that one stays where a
+# list is bounded." Nothing held the rule. The run's pin ([115]) was walked that
+# way, once per search and a search per ticket, and a pass of the pilot cost the
+# cube of the tracker — 57 s at 125 tickets, 387 s at 250, measured on odysseus'
+# own (`sondes/passe-10-12/q1`). The tracker is not a bounded list: a resolved
+# ticket stays, and a ticket a session creates is quarantined and stays.
+#
+# So this asks the source for every step of such a walk, and every one it finds
+# has to be in the table below with what bounds it.
+#
+# The criterion ([85]):
+#
+#   zone   `harness_pack_sources` — the pack's own shell and the installer, with
+#          nothing excluded.
+#   code   [91]'s lexer, told to mark a step where it sees one, so a step in a
+#          comment, in a string or in a quoted heredoc is not one.
+#   form   an assignment that gives a variable its own expansion with everything
+#          up to the first newline taken off the front: `V="${V#*$'\n'}"`, quoted
+#          or not, whatever V is called. The newline spelled `$'\n'`, or held by a
+#          variable — and then by **any** variable, `"$nl"` or `$tab` alike: what a
+#          variable holds is not something a reading of the source can know, and a
+#          name is not a guard (pass of 10/09). The steps on `$tab` are in the
+#          table for that reason, with what they walk.
+#   not    an expansion that assigns nothing or assigns another name — one step
+#          off a value is not a walk — and `${V##*…}`, which takes the last line.
+#
+# What it does not hold, and where it is held instead: a walk of **fields**, on a
+# tab spelled `$'\t'`, across one line nobody bounds. For the pin that is the test
+# of a megabyte in `test/tracker-local.bats`; elsewhere it is the next pass's
+# question ([126], comments).
+
+# Every step of a walk by expansion in the pack's own code, as
+# `file:line<TAB>function<TAB>variable`; `-` for code outside any function.
+pack_walks() {
+  local root="$1" f marks
+  path_scan_lexer
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    marks="$(awk -v walks=1 -f "$RALPH_TEST_DIR/code.awk" "$f" |
+      { LC_ALL=C grep -oE 'WALK:[0-9]+:[A-Za-z_][A-Za-z0-9_]*' || true; })"
+    [ -n "$marks" ] || continue
+    printf '%s\n' "$marks" | awk -v file="$(basename "$f")" '
+      NR == FNR { split($0, m, ":"); at[m[2]] = at[m[2]] " " m[3]; next }
+      FNR == 1 { fn = "-" }
+      /^[A-Za-z_][A-Za-z0-9_]*\(\)/ { fn = $0; sub(/\(.*/, "", fn) }
+      FNR in at { k = split(at[FNR], v, " "); for (j = 1; j <= k; j++) print file ":" FNR "\t" fn "\t" v[j] }
+      /^}/ { fn = "-" }' - "$f"
+  done <<SOURCES
+$(harness_pack_sources "$root")
+SOURCES
+  return 0
+}
+
+# The walks the pack keeps, and what bounds each: `file<TAB>function<TAB>variable<TAB>bound`.
+# A row is a function's walk on one variable, whatever number of steps it takes.
+pack_walk_bounds() {
+  printf '%s\t%s\t%s\t%s\n' \
+    loop.sh loop__slot_back rest '`LOOP_SLOTS`: one record per iteration in flight, at most `MAX_PARALLEL`, which `loop__max_parallel` caps at the descriptors it has' \
+    loop.sh loop__reap rest '`LOOP_SLOTS`, the same records' \
+    gate.sh gate__frontier_pin_held rest '`RALPH_FRONTIER_PIN_SEAL`: one line per configuration source the frontier pins, a list the pack writes itself' \
+    init.sh init__cleanup rest '`INIT_TMPFILES`: the temporary files this installer made itself, a handful' \
+    gate.sh gate__fan_read out 'one step and not a walk: the count line off the front of the text a branch handed back' \
+    router.sh router_protect_tracker rest '`$tab` is a tab: four steps across the fields of one state line, a fixed count. The line is not bounded — a long field crossed this way is the next pass'"'"'s question' \
+    forge.sh forge__field_at line '`$tab` is a tab: the fields of one record of the forge listing, up to the position asked for' \
+    forge.sh forge__body_at line '`$tab` is a tab: the four fields in front of the body of one record'
+}
+
+@test "the pack walks no list by expansion unless a bound is named for it" {
+  local found raw refused stale f
+
+  found="$(pack_walks "$RALPH_PACK_ROOT")"
+
+  # The floor, derived ([89]): the census finds every step a plain reading of the
+  # same zone finds — the same assignment on a line that is not a comment — and at
+  # least one, so a census that reads none of it is not green for that reason.
+  raw="$(harness_pack_sources "$RALPH_PACK_ROOT" | while IFS= read -r f; do
+    awk -v file="$(basename "$f")" '
+      /^[ \t]*#/ { next }
+      {
+        s = $0
+        while (match(s, /[A-Za-z_][A-Za-z0-9_]*="?\$\{[A-Za-z_][A-Za-z0-9_]*#\*(\$\047\\n\047|"?\$\{?[A-Za-z_][A-Za-z0-9_]*\}?"?)\}/)) {
+          m = substr(s, RSTART, RLENGTH)
+          s = substr(s, RSTART + RLENGTH)
+          a = m; sub(/=.*/, "", a)
+          b = m; sub(/^[^{]*\{/, "", b); sub(/#.*/, "", b)
+          if (a == b) print file ":" FNR
+        }
+      }' "$f"
+  done)"
+  [ -n "$raw" ] && [ "$(printf '%s\n' "$found" | cut -f1)" = "$raw" ] ||
+    fail "the census and a plain reading of the same source do not find the same steps, so one of them is reading the wrong thing
+(the census, then the plain reading):
+$found
+--
+$raw"
+
+  refused="$(printf '%s\n' "$found" | BOUNDS="$(pack_walk_bounds)" awk -F'\t' '
+    BEGIN { k = split(ENVIRON["BOUNDS"], row, "\n"); for (j = 1; j <= k; j++) { split(row[j], c, "\t"); kept[c[1] "\t" c[2] "\t" c[3]] = 1 } }
+    { f = $1; sub(/:.*/, "", f); if (!((f "\t" $2 "\t" $3) in kept)) print }')"
+  [ -z "$refused" ] ||
+    fail "walked by expansion — quadratic in the length of the whole list; split it (proc_lines, or a local IFS split), or name the bound here (as file:line, function, variable):
+$refused"
+
+  # And a row that names a walk the pack no longer has is refused too: a bound
+  # kept for nothing is a place the next walk of that name would be waved through.
+  stale="$(pack_walk_bounds | FOUND="$found" awk -F'\t' '
+    BEGIN { k = split(ENVIRON["FOUND"], row, "\n"); for (j = 1; j <= k; j++) { split(row[j], c, "\t"); f = c[1]; sub(/:.*/, "", f); seen[f "\t" c[2] "\t" c[3]] = 1 } }
+    !(($1 "\t" $2 "\t" $3) in seen) { print $1 "\t" $2 "\t" $3 }')"
+  [ -z "$stale" ] ||
+    fail "a bound is named for a walk the pack no longer has — take the row out:
+$stale"
+}
+
+@test "the walk census tells a step of a walk from a comment, a string and a single expansion" {
+  local found
+  mkdir -p "$RALPH_TEST_DIR/planted/.claude/lib"
+  cat >"$RALPH_TEST_DIR/planted/.claude/lib/planted.sh" <<'PLANTED'
+planted_walks() {
+  local rest="$1" list="$2" nl=$'\n' line head
+  while [ -n "$rest" ]; do
+    line="${rest%%$'\n'*}" rest="${rest#*$'\n'}"
+  done
+  while [ -n "$list" ]; do
+    list="${list#*"$nl"}"
+  done
+  queue=${queue#*$nl}
+  # rest="${rest#*$'\n'}" in a comment
+  printf '%s\n' 'rest="${rest#*$nl}" in a string'
+  echo "rest=\${rest#*\$nl} in another"
+  head="${rest#*$'\n'}"
+  printf '%s\n' "${rest#*$'\n'}"
+  rest="${rest##*$'\n'}"
+  cat <<'DOC'
+rest="${rest#*$'\n'}"
+DOC
+}
+planted_top=${planted_top#*${nl}}
+PLANTED
+  found="$(pack_walks "$RALPH_TEST_DIR/planted")"
+  assert_equal "$found" "$(printf '%s\t%s\t%s\n' \
+    planted.sh:4 planted_walks rest \
+    planted.sh:7 planted_walks list \
+    planted.sh:9 planted_walks queue \
+    planted.sh:20 - planted_top)"
 }
 
 # ── [114] the prompt of a session is rendered through no heredoc ─────────────
