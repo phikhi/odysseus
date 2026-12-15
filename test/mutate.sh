@@ -4816,11 +4816,11 @@ mutation "61 the pin records no retry count, so clearing it re-desks the ticket"
 # quarantine refuses to rewrite — so each entry here removes a *naming*, which is
 # the whole of what this path can offer.
 mutation "61 the snapshot records no body, so every ticket reads as rewritten" "$TRACKER_IFACE" \
-  's/  digest="\$\(tracker_digest "\$id"\)" \|\| return 1\n/  digest=\x27\x27\n/' \
+  's/  __v="\$\(tracker_digest "\$__id"\)" \|\| return 1\n/  __v=\x27\x27\n/' \
   test/human-loop.bats "left the tracker alone"
 
 mutation "61 a tab a session wrote shifts every column of the snapshot" "$TRACKER_IFACE" \
-  's/  blocked="\$\{blocked\/\/\[\$\x27\\t\\n\x27\]\/ \}"\n//' \
+  's/  tracker__flatten "\$5" "\$__v"\n/  printf -v "\$5" \x27%s\x27 "\$__v"\n/' \
   test/human-loop.bats "does not move which ticket"
 
 mutation "61 the id is read from the column it stood in before this ticket" "$ROUTER" \
@@ -6368,7 +6368,7 @@ mutation "82 the drain accuses the session of what the tracker would not say" "$
   test/tracker-remote.bats "pins nothing on a tracker that would not answer"
 
 mutation "82 the baseline of the drain is filled in where it could not be read" "$TRACKER_IFACE" \
-  's#  status="\$\(tracker__known "\$id" Status\)" \|\| return 1#  status="\$(tracker__known "\$id" Status)" || status=\x27\x27#' \
+  's#  __v="\$\(tracker__known "\$__id" Status\)" \|\| return 1#  __v="\$(tracker__known "\$__id" Status)" || __v=\x27\x27#' \
   test/tracker-remote.bats "any one read of the pin"
 
 mutation "82 the baseline is taken on a list nobody read" "$TRACKER_IFACE" \
@@ -8474,7 +8474,7 @@ mutation "113 a ticket in flight does not clash with itself" "$CONCURRENCY" \
 
 # A pin is never a field read as empty on a refusal ([82]).
 mutation "115 the pin is taken on a read that refused" "$TRACKER_IFACE" \
-  's/  state="\$\(tracker_state\)" \|\| return 1\n/  state="\$(tracker_state 2>\/dev\/null)" || state=\x27\x27\n/' \
+  's/    tracker__state_pinned "\$id" line \|\| return 1\n/    tracker__state_pinned "\$id" line || continue\n/' \
   test/tracker-local.bats "refused a read pins nothing"
 
 mutation "115 a run grinds a tracker it could not pin" "$LOOP" \
@@ -8632,7 +8632,7 @@ mutation "117 a tracker with no issues directory looks drained" "$SELECT" \
   test/loop-happy-path.bats "a tracker directory with no issues/ says so instead of looking drained"
 
 mutation "117 a blocker the pin carries as anything unblocks" "$TRACKER_IFACE" \
-  's/    case \$\x27\\n\x27"\$statuses"\$\x27\\n\x27 in\n      \*\$\x27\\n\x27resolved\$\x27\\t\x27"\$hit"\$\x27\\n\x27\*\) ;;\n      \*\) return 1 ;;\n    esac\n//' \
+  's/    case "\$statuses" in\n      \*\$\x27\\n\x27resolved\$\x27\\t\x27"\$want"\*\) ;;\n      \*\) return 1 ;;\n    esac\n//' \
   test/tracker-local.bats "a blocker resolves to its own id or to the one ticket named after its number"
 
 mutation "117 a refused claim is read back into the pin" "$LOOP" \
@@ -8640,11 +8640,11 @@ mutation "117 a refused claim is read back into the pin" "$LOOP" \
   test/canary.bats "cannot take a ticket nobody attempted off the frontier"
 
 mutation "117 the reading back pins a surface the run never wrote" "$TRACKER_IFACE" \
-  's/        put="\$\(tracker__pin_surface_kept "\$line" "\$put"\)"\n//' \
+  's/            tracker__pin_surface_kept "\$line" "\$put" put \|\| :\n//' \
   test/canary.bats "a process that writes again after every remise cannot widen the next ticket's write-surface"
 
 mutation "117 the merge takes the surface of the new line" "$TRACKER_IFACE" \
-  's/        put="\$\(tracker__pin_surface_kept "\$line" "\$put"\)"\n//' \
+  's/            tracker__pin_surface_kept "\$line" "\$put" put \|\| :\n//' \
   test/tracker-local.bats "the pin is merged by a function that reads nothing but its arguments"
 
 mutation "117 the reading back says nothing of a surface that moved" "$TRACKER_IFACE" \
@@ -8954,6 +8954,58 @@ mutation "127 a key the kept config lacks goes unnamed" "$INIT" \
 mutation "127 a kept config that does not source is read as far as it goes" "$INIT" \
   's!    \. "\$cfg" </dev/null >&2 \|\| exit 1\n!    . "\$cfg" </dev/null >&2 || true\n!' \
   test/install.bats "kept config that does not source"
+
+# ── [126] a pass of the pilot is linear in the tracker ───────────────────────
+#
+# The run's pin was walked by expansion, a search per ticket: a pass cost the cube
+# of the tracker. And every field of a pin line, every dependency of a `Blocked
+# by:` and every flattened value was peeled or substituted by an expansion that
+# pays the square of what it crosses — one long field a session writes into a
+# ticket it creates cost minutes at every pass of every run after. The census
+# holds the walks on lines; the tests under a deadline hold the length of a field.
+#
+# What no entry here holds, and is written down rather than discovered: the
+# pilot's comparison searching the pin once per ticket instead of handing each
+# ticket the line it was found on (`tracker_pin_hold_all`). That is quadratic in
+# the number of tickets with a small constant — no deadline of this suite sees it
+# — and it is held by the delivery probe (`sondes/passe-10-12/q1`), whose ratios
+# are written in the ticket.
+
+mutation "126 the pin is walked by expansion again" "$TRACKER_IFACE" \
+  's/  local __want="\$2" __line __lines IFS=\$\x27\\n\x27\n  set -f\n  __lines=\(\$1\)\n  set \+f\n  for __line in \$\{__lines\[\@\]\+"\$\{__lines\[\@\]\}"\}; do\n/  local __want="\$2" __line rest="\$1"\n  while [ -n "\$rest" ]; do\n    case "\$rest" in\n      *\$\x27\\n\x27*) __line="\${rest%%\$\x27\\n\x27*}" rest="\${rest#*\$\x27\\n\x27}" ;;\n      *) __line="\$rest" rest=\x27\x27 ;;\n    esac\n/' \
+  test/gate.bats "walks no list by expansion unless a bound is named"
+
+mutation "126 the pilot's findings are walked by expansion again" "$LOOP" \
+  's/  proc_lines "\$said_all"\n  for line in \$\{PROC_LINES\[\@\]\+"\$\{PROC_LINES\[\@\]\}"\}; do\n/  while [ -n "\$said_all" ]; do\n    case "\$said_all" in\n      *\$\x27\\n\x27*) line="\${said_all%%\$\x27\\n\x27*}" said_all="\${said_all#*\$\x27\\n\x27}" ;;\n      *) line="\$said_all" said_all=\x27\x27 ;;\n    esac\n/' \
+  test/gate.bats "walks no list by expansion unless a bound is named"
+
+mutation "126 the id of a pin line is peeled off by expansion" "$TRACKER_IFACE" \
+  's/^tracker__pin_line_id\(\) \{\n  tracker__pin_split "\$1" - - - - - - - "\$2"\n\}/tracker__pin_line_id() {\n  local __x="\$1" __k\n  for __k in 1 2 3 4 5 6 7; do __x="\${__x#*\$\x27\\t\x27}"; done\n  printf -v "\$2" \x27%s\x27 "\${__x#=}"\n}/m' \
+  test/tracker-local.bats "a write-surface of a megabyte is pinned whole"
+
+mutation "126 a field is flattened by a substitution per separator" "$TRACKER_IFACE" \
+  's/^tracker__flatten\(\) \{\n.*?\n\}\n/tracker__flatten() {\n  printf -v "\$1" \x27%s\x27 "\${2\/\/[\$\x27\\t\\n\x27]\/ }"\n}\n/ms' \
+  test/tracker-local.bats "a hundred thousand tabs between words"
+
+mutation "126 a blocked-by is walked by expansion, a word at a time" "$TRACKER_IFACE" \
+  's/ dep want deps IFS=\$\x27, \\t\\n\x27\n  set -f\n  deps=\(\$1\)\n  set \+f\n  for dep in \$\{deps\[\@\]\+"\$\{deps\[\@\]\}"\}; do\n/ dep want rest="\${1\/\/,\/ } "\n  while [ -n "\$rest" ]; do\n    dep="\${rest%% *}"\n    rest="\${rest#* }"\n/' \
+  test/tracker-local.bats "a blocked-by of a megabyte of words"
+
+mutation "126 the flattening of a field globs" "$TRACKER_IFACE" \
+  's/  set -f\n  __parts=\(\$2\)\n  set \+f\n/  __parts=(\$2)\n/' \
+  test/tracker-local.bats "reads as a glob is read as itself"
+
+mutation "126 the split of a pin line globs" "$TRACKER_IFACE" \
+  's/  set -f\n  __pin_f=\(\$1\)\n  set \+f\n/  __pin_f=(\$1)\n/' \
+  test/tracker-local.bats "reads as a glob is read as itself"
+
+mutation "126 the split of a blocked-by globs" "$TRACKER_IFACE" \
+  's/  set -f\n  deps=\(\$1\)\n  set \+f\n/  deps=(\$1)\n/' \
+  test/tracker-local.bats "reads as a glob is read as itself"
+
+mutation "126 the walk census reads a newline held by a variable as none" "test/gate.bats" \
+  's/ \|\| sep ~ [^)]*\) out = out " WALK:"/) out = out " WALK:"/' \
+  test/gate.bats "walk census tells a step of a walk"
 
 # ── the canary ───────────────────────────────────────────────────────────────
 

@@ -1273,7 +1273,11 @@ proc_countdown() {
 # [98] used on lists that never hold more than a few lines — copies what is left of
 # the list on every line, and bash 3.2 does that slowly: 1.9 s for a thousand
 # lines, 47 s for five thousand. So that one stays where a list is bounded, and
-# this is what a list of unbounded length goes through.
+# this is what a list of unbounded length goes through. Nothing held that rule
+# until [126], and the run's pin broke it — a pass of the pilot cost the cube of
+# the tracker. `test/gate.bats` now asks the source for every step of such a walk
+# ("the pack walks no list by expansion unless a bound is named for it"), and each
+# one it finds has to name its bound there.
 #
 # **An empty line is not an entry.** Splitting on IFS whitespace drops it, where a
 # heredoc handed it to the body like any other — and a heredoc also handed one to

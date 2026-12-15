@@ -1132,9 +1132,12 @@ tracker_ids >/dev/null
   # read off the tracker: the arguments name tickets this one does not hold. A
   # ticket it already carries keeps the write-surface it was pinned with ([117]):
   # `e` and not `E`, while every other field of the new line is taken.
-  pack_run 'tracker__pin_merge "$(printf "k1\ta\tb\tc\td\te\tf\tx-one\nk1\ta\tb\tc\td\te\tf\tx-two\n")" "$(printf "k2\tA\tB\tC\tD\tE\tF\tx-two\nk2\tN\tN\tN\tN\tN\tN\tx-new\n")"'
+  #
+  # A pin line is `key`, then the seven fields of the state, each behind a `=` so
+  # that none is ever empty and a split on the tab keeps every one of them ([126]).
+  pack_run 'tracker__pin_merge "$(printf "k1\t=a\t=b\t=c\t=d\t=e\t=f\t=x-one\nk1\t=a\t=\t=c\t=d\t=e\t=f\t=x-two\n")" "$(printf "k2\t=A\t=B\t=\t=D\t=E\t=F\t=x-two\nk2\t=N\t=N\t=N\t=N\t=N\t=N\t=x-new\n")"'
   assert_success
-  assert_equal "$output" "$(printf 'k1\ta\tb\tc\td\te\tf\tx-one\nk2\tA\tB\tC\tD\te\tF\tx-two\nk2\tN\tN\tN\tN\tN\tN\tx-new')"
+  assert_equal "$output" "$(printf 'k1\t=a\t=b\t=c\t=d\t=e\t=f\t=x-one\nk2\t=A\t=B\t=\t=D\t=e\t=F\t=x-two\nk2\t=N\t=N\t=N\t=N\t=N\t=N\t=x-new')"
 }
 
 @test "a pin taken on a tracker that refused a read pins nothing" {
@@ -1211,8 +1214,8 @@ tracker_ids >/dev/null
   pack_run 'tracker_pin_take; tracker_pin_follow
     snap="$(tracker_snapshot)"
     key="$(printf "%s\n" "$snap" | cksum | awk "{ print \$1 \".\" \$2 }")"
-    tracker_pin_land 01-alpha "$(printf "other\tx\t\t\t\t\td\t01-alpha\n")" "$snap" || echo refused-whole
-    tracker_pin_land 01-alpha "$(printf "%s\tclaimed\t\t\t\t\td\t01-alpha\n%s\tresolved\t\t\t\t\td\t02-beta\n%s\tready-for-human\t\t\t\t\td\t99-made\n" "$key" "$key" "$key")" "$snap"
+    tracker_pin_land 01-alpha "$(printf "other\t=x\t=\t=\t=\t=\t=d\t=01-alpha\n")" "$snap" || echo refused-whole
+    tracker_pin_land 01-alpha "$(printf "%s\t=claimed\t=\t=\t=\t=\t=d\t=01-alpha\n%s\t=resolved\t=\t=\t=\t=\t=d\t=02-beta\n%s\t=ready-for-human\t=\t=\t=\t=\t=d\t=99-made\n" "$key" "$key" "$key")" "$snap"
     printf "said:%s" "$TRACKER_PIN_SAID"
     printf "alpha:%s\n" "$(tracker_pin_field 01-alpha Status)"
     printf "beta:%s\n" "$(tracker_pin_field 02-beta Status)"
@@ -1333,4 +1336,177 @@ tracker_ids >/dev/null
   assert_output_contains "same:yes"
   assert_output_contains "moved:1 text:[]"
   assert_output_contains "unpinned:1"
+}
+
+# ── what a pass of the pilot costs ([126]) ───────────────────────────────────
+#
+# The pin was walked by expansion: every step copied what was left of it, so one
+# search cost the square of the pin and the pilot's comparison — a search per
+# ticket — its cube: 57 s a pass at 125 tickets, 387 s at 250, on odysseus' own
+# tracker. And every field of a pin line was peeled off by an expansion that
+# crossed the fields in front of it, so ONE long field cost its square at every
+# pass of every run after the session that wrote it: a `Write-surface:` of 100 Ko
+# in one ticket out of ten took a pass from 0.7 s to 212 s. The ratios over the
+# number of tickets are the delivery probes' to measure (`sondes/passe-10-12/q1`);
+# what this suite holds is the length of one ticket — a pass that goes back to the
+# square of a megabyte does not come back, and the deadline is what says so.
+
+# `pack_run` under a deadline, and the whole process group goes when it falls: a
+# substitution still grinding an expansion would otherwise hold `run`'s pipe open
+# long after the shell that forked it was killed, and the test would wait for it.
+pack_run_within() {
+  local seconds="$1"
+  shift
+  run env RALPH_CONFIG="$RALPH_CONFIG_FILE" perl -e '
+    my $t = shift;
+    my $pid = fork;
+    if (!$pid) { setpgrp(0, 0); exec @ARGV or exit 127 }
+    $SIG{ALRM} = sub { kill "KILL", -$pid; print STDERR "deadline: nothing came back within $t s\n"; exit 142 };
+    alarm $t;
+    waitpid $pid, 0;
+    exit($? & 127 ? 128 + ($? & 127) : $? >> 8);
+  ' "$seconds" bash -c '
+    set -euo pipefail
+    RALPH_DIR="$1"
+    shift
+    export RALPH_DIR
+    . "$RALPH_CONFIG"
+    for lib in "$RALPH_DIR"/lib/*.sh; do
+      [ -e "$lib" ] || continue
+      . "$lib"
+    done
+    eval "$@"
+  ' _ "$PACK_DIR" "$*"
+}
+
+@test "a pin line is found by its whole id, whatever the id carries and wherever the line is" {
+  # The search of [126] — the pin cut once into its lines, each line asked whether
+  # it ends in that id — against what the walk it replaced returned: empty fields,
+  # an id that ends another (`01-a` / `101-a`), one that starts another (`01` /
+  # `01-a`), an id carrying `*` and `[` that must be read as itself and never as a
+  # pattern, and a last line with no newline after it, which is where [117]'s walk
+  # looped for ever.
+  pack_run 'pin="$(printf "k\t=ready-for-agent\t=\t=\t=\t=\t=d1\t=01-a\nk\t=resolved\t=\t=2\t=01\t=\`x\`\t=d2\t=101-a\nk\t=\t=\t=\t=\t=\t=d3\t=01\nk\t=s\t=e\t=f\t=b\t=w\t=d4\t=a*[b\nk\t=last\t=\t=\t=\t=\t=d5\t=99-last")"
+    for want in 01-a 101-a 01 "a*[b" a "a*" 1-a 99-last; do
+      if line="$(tracker__pin_find "$pin" "$want")"; then
+        printf "%s => %s\n" "$want" "$(printf "%s" "$line" | cut -f7)"
+      else
+        printf "%s => none\n" "$want"
+      fi
+    done
+    TRACKER__PIN="$pin" TRACKER__PIN_POSED=1
+    printf "ids:%s\n" "$(tracker_pin_ids | tr "\n" " ")"
+    printf "fields:[%s][%s][%s][%s][%s]\n" "$(tracker_pin_field 101-a Status)" "$(tracker_pin_field 101-a Escalation)" \
+      "$(tracker_pin_field 101-a Failures)" "$(tracker_pin_field 101-a "Blocked by")" "$(tracker_pin_field 101-a Write-surface)"
+    printf "empty:[%s][%s]\n" "$(tracker_pin_field 01 Status)" "$(tracker_pin_field 01 Write-surface)"
+    printf "line:%s\n" "$(tracker_pin_line 101-a | tr "\t" "|")"
+    printf "frontier:%s\n" "$(tracker_pin_frontier | tr "\n" " ")"'
+  assert_success
+  assert_equal "$output" "01-a => =d1
+101-a => =d2
+01 => =d3
+a*[b => =d4
+a => none
+a* => none
+1-a => none
+99-last => =d5
+ids:01-a 101-a 01 a*[b 99-last 
+fields:[resolved][][2][01][\`x\`]
+empty:[][]
+line:resolved||2|01|\`x\`|d2|101-a
+frontier:01-a "
+}
+
+@test "a write-surface of a megabyte is pinned whole, and a pass over it comes back" {
+  # Three tickets, one carrying a single word of a megabyte where its surface goes:
+  # what a session can write into a ticket it creates, which the quarantine keeps
+  # body intact for every run after it. The take, the bracket of one write on that
+  # very ticket, the comparison and the frontier — each of them crossed the long
+  # field by expansion before [126], and the square of 100 Ko was already 212 s a
+  # pass.
+  local f
+  for f in "$TRACKER_DIR"/*.md; do
+    case "${f##*/}" in
+      01-alpha.md | 02-beta.md | 03-blocked.md) ;;
+      *) rm -f "$f" ;;
+    esac
+  done
+  perl -pi -e 's/^\*\*Write-surface:\*\* .*/"**Write-surface:** " . ("w" x 1048576)/e' "$(ticket_file 02-beta)"
+  [ "$(ticket_field 02-beta Write-surface | wc -c | tr -d ' ')" = 1048577 ] ||
+    fail "the fixture does not carry a surface of a megabyte"
+
+  pack_run_within 120 'tracker_pin_take || echo take-refused
+    tracker_pin_follow
+    tracker_pin_hold 02-beta
+    tracker_bump_failures 02-beta >/dev/null
+    tracker_pin_follow 02-beta
+    tracker_pin_hold_all "" || echo compare-refused
+    printf "frontier:%s\n" "$(tracker_pin_frontier | tr "\n" " ")"
+    printf "said:[%s]\n" "$TRACKER_PIN_SAID"
+    printf "failures:%s\n" "$(tracker_pin_field 02-beta Failures)"
+    surface="$(tracker_pin_field 02-beta Write-surface)"
+    printf "surface:%s\n" "${#surface}"
+    [ "$surface" = "$(perl -e "print q(w) x 1048576")" ] && echo surface-whole'
+  assert_success
+  refute_output_contains take-refused
+  refute_output_contains compare-refused
+  assert_output_contains "frontier:01-alpha 02-beta "
+  assert_output_contains "said:[]"
+  assert_output_contains "failures:1"
+  assert_output_contains "surface:1048576"
+  assert_output_contains surface-whole
+}
+
+@test "a blocked-by of a hundred thousand tabs between words reads as seven fields, and comes back" {
+  # The flattening of a field ([115]) was a substitution per separator, and bash
+  # 3.2 pays one of those by the square of the value: 10 000 tabs took 64 s, at
+  # every reading of that ticket, the take included. Between words, because a
+  # field of tabs alone is emptied by the reading itself — the backend trims the
+  # blanks at both ends — and this would then measure nothing. A run of separators
+  # is one space since [126], and the digest still covers every byte of the body.
+  perl -pi -e 's/^\*\*Blocked by:\*\* .*/"**Blocked by:** " . join("\t", ("b") x 100001)/e' "$(ticket_file 02-beta)"
+  [ "$(ticket_field 02-beta 'Blocked by' | tr -cd '\t' | wc -c | tr -d ' ')" = 100000 ] ||
+    fail "the fixture does not carry a hundred thousand tabs between words"
+
+  pack_run_within 120 'tracker_state_of 02-beta'
+  assert_success
+  assert_equal "$(printf '%s\n' "$output" | awk -F'\t' '{ print NF }')" 7
+  assert_equal "$(printf '%s\n' "$output" | cut -f4)" "$(perl -e 'print join(" ", ("b") x 100001)')"
+  assert_equal "$(printf '%s\n' "$output" | cut -f7)" 02-beta
+}
+
+@test "a blocked-by of a megabyte of words is resolved in one pass" {
+  # The frontier splits a `Blocked by:` into its dependencies, and that field is one
+  # a session can write as long as it likes. It was walked by expansion, a word at
+  # a time, each step copying what was left of it.
+  perl -pi -e 's/^\*\*Blocked by:\*\* .*/"**Blocked by:** " . join(" ", ("x") x 500000) . " 06"/e' "$(ticket_file 02-beta)"
+  pack_run_within 120 'tracker_pin_take || echo take-refused
+    tracker_pin_follow
+    printf "frontier:%s\n" "$(tracker_pin_frontier | tr "\n" " ")"'
+  assert_success
+  refute_output_contains take-refused
+  assert_output_contains "frontier:01-alpha 02-beta 07-overlaps-alpha 08-no-write-surface "
+}
+
+@test "a field that reads as a glob is read as itself, whatever the working directory holds" {
+  # Every split of [126] is an unquoted expansion, and an unquoted expansion is also
+  # a glob: a `Blocked by:` of `0*` would name every file of the pilot's working
+  # directory that starts with a zero, and a surface of `*` every file in it. Files
+  # are put there for each to match — `06` for the blocker, `=ab` for a pinned field
+  # behind its `=`.
+  perl -pi -e 's/^\*\*Blocked by:\*\* .*/**Blocked by:** 0*/; s/^\*\*Write-surface:\*\* .*/**Write-surface:** */' "$(ticket_file 02-beta)"
+  mkdir -p "$RALPH_TEST_DIR/globs"
+  : >"$RALPH_TEST_DIR/globs/06"
+  : >"$RALPH_TEST_DIR/globs/=ab"
+  pack_run 'cd "'"$RALPH_TEST_DIR"'/globs"
+    printf "state:%s\n" "$(tracker_state_of 02-beta | cut -f4,5 | tr "\t" "|")"
+    tracker_pin_take; tracker_pin_follow
+    printf "blocked:%s\n" "$(tracker_pin_field 02-beta "Blocked by")"
+    printf "surface:%s\n" "$(tracker_pin_field 02-beta Write-surface)"
+    printf "frontier:%s\n" "$(tracker_pin_frontier | tr "\n" " ")"'
+  assert_success
+  assert_output_contains "state:0*|*"
+  assert_output_contains "blocked:0*"
+  assert_output_contains "surface:*"
+  assert_output_contains "frontier:01-alpha 07-overlaps-alpha 08-no-write-surface "
 }
