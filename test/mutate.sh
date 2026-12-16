@@ -676,11 +676,11 @@ mutation "07 a git that refuses the branch takes the run down" "$FAILURES" \
 # half would report VACUOUS about a guarantee that is held twice.
 
 mutation "07 a gate branch that hangs is left to hang" "$GATE" \
-  's/      gate__watchdog "\$GATE_TIMEOUT" \$pids &\n//' \
+  's/      gate__watchdog "\$owner" "\$GATE_TIMEOUT" \$pids &\n//' \
   test/failures.bats "hangs is red"
 
 mutation "07 the deadline is hard-coded" "$GATE" \
-  's/      gate__watchdog "\$GATE_TIMEOUT"/      gate__watchdog 1800/' \
+  's/      gate__watchdog "\$owner" "\$GATE_TIMEOUT"/      gate__watchdog "\$owner" 1800/' \
   test/failures.bats "hangs is red"
 
 # Re-anchored by [45], which moved this arm from `gate__log` to `gate__say` and
@@ -1026,7 +1026,7 @@ mutation "25 a branch the deadline killed is waited for for ever" "$PROC" \
   test/proc.bats "spinning"
 
 mutation "25 a stopped run has no deadline left on a hung branch" "$GATE" \
-  's/      gate__watchdog "\$GATE_TIMEOUT" \$pids &\n//' \
+  's/      gate__watchdog "\$owner" "\$GATE_TIMEOUT" \$pids &\n//' \
   test/loop-happy-path.bats "bounded by the deadline"
 
 # ── [28] the graceful stop, during a session's shutdown ──────────────────────
@@ -1114,7 +1114,7 @@ mutation "23 a deadline of zero is a deadline" "$MONITOR" \
 # is why the test this names brings its own deadline rather than asserting on a
 # run that would never return.
 mutation "23 a TERM nobody answers hangs the run for ever" "$MONITOR" \
-  's/  monitor__reaper "\$pid" "\$grace" &\n  MONITOR_REAPER=\$!\n//' \
+  's/  monitor__reaper "\$owner" "\$pid" "\$grace" &\n  MONITOR_REAPER=\$!\n//' \
   test/smart-zone.bats "killed after the grace"
 
 mutation "23 the grace is hard-coded" "$MONITOR" \
@@ -1667,7 +1667,7 @@ mutation "06 the lenses are spawned on an already-red gate" "$GATE" \
 # carries its own deadline — see the [25] entries for why that is the only shape
 # that works here.
 mutation "06 a lens that never returns is left to hang" "$GATE" \
-  's/^gate__await\(\) \{\n  local pids="\$1" names="\$2" watchdog='"''"' brc name rest rc\n/gate__await() {\n  local pids="\$1" names="\$2" watchdog='"''"' brc name rest rc\n  GATE_TIMEOUT=0\n/m' \
+  's/^gate__await\(\) \{\n  local pids="\$1" names="\$2" watchdog='"''"' brc name rest rc owner\n/gate__await() {\n  local pids="\$1" names="\$2" watchdog='"''"' brc name rest rc owner\n  GATE_TIMEOUT=0\n/m' \
   test/lenses.bats "deadline of its own"
 
 # ── the fake that drives all of the above
@@ -1870,7 +1870,7 @@ mutation "32 nothing names the tree rules a crashed session wrote" "$FAILURES" \
 # [28] paid for on a fake's sleep.
 
 mutation "36 a deadline fires for a run that is gone" "$GATE" \
-  's/  proc_countdown "\$limit" \|\| return 0\n//' \
+  's/  proc_countdown "\$owner" "\$limit" \|\| return 0\n//' \
   test/gate.bats "run that armed it is gone"
 
 mutation "36 a countdown serves out a run that is gone" "$PROC" \
@@ -1902,6 +1902,61 @@ mutation "36 no deadline ever serves its time" "$PROC" \
 mutation "36 the session's grace fires at a pid that changed hands" "$MONITOR" \
   's/  \[ "\$\(proc_parent_of "\$pid"\)" = "\$parent" \] \|\| return 0\n//' \
   test/smart-zone.bats "changed hands"
+
+# ── [125] a deadline is handed its armer, never finds it ─────────────────────
+#
+# Until [125] a deadline *discovered* its owner: its parent, read through `ps`
+# after the fork. An armer killed in the ~16 ms before that reading had already
+# handed the deadline to init, so the owner recorded was 1, the parent at every
+# step, and the deadline served its whole time — and the gate's watchdog took down
+# a target orphaned by the same kill (measured, `.scratch/ralph-pack/sondes/
+# triage-125/`). The first two entries put discovery back, both halves of it at
+# once, and must turn red both tests that kill the armer before the take: the
+# unit's, and the gate's two instants before it. Both tests order the kill on a
+# marker the deadline writes (`write_deadline_marker`), so neither depends on how
+# fast the machine is — the race that made `36 a deadline fires for a run that is
+# gone` VACUOUS under load in [127] and [126] is closed by construction there.
+mutation "125 a deadline discovers its owner again" "$PROC" \
+  's/  proc_owner_take "\$owner" \|\| return 1\n/  proc_owner_take || return 1\n/; s/  PROC_OWNER="\$\{1:-\}"\n/  PROC_OWNER="\${1:-\$(proc_parent_of "\$PROC_OWNED")}"\n/' \
+  test/proc.bats "killed before it takes its owner"
+
+mutation "125 the gate's deadline discovers its owner again" "$PROC" \
+  's/  proc_owner_take "\$owner" \|\| return 1\n/  proc_owner_take || return 1\n/; s/  PROC_OWNER="\$\{1:-\}"\n/  PROC_OWNER="\${1:-\$(proc_parent_of "\$PROC_OWNED")}"\n/' \
+  test/gate.bats "run that armed it is gone, killed before"
+
+# And one per caller, the name its armer hands in replaced by one that is not the
+# armer, asked of the witness that the caller's deadline still fires. Each witness
+# goes red because the deadline is refused at its take — its parent is not the pid
+# it was handed — and never serves: a gate that hangs, a session never KILLed, a
+# server never stopped, a line never taken down. Measured: all four witnesses red
+# when no deadline serves at all (triage-125/q3), and each one here on its own.
+#
+# `$PPID` and not `$$`, and the trap is the one the ticket wrote down: `$$` is not
+# always a wrong pid. It names the run, and a test that arms from the shell of the
+# stand-in run — `pack_run` calling `playthrough__bounded` directly, as the
+# playthrough's witness does — *is* the run: there `$$` is the armer, and the
+# mutation stays green for a reason that has nothing to do with coverage. Measured
+# on 16/12/2026: with `$$`, the gate's, the session's and the evaluation's witnesses
+# go red, the playthrough's stays green in three seconds. `$PPID` is never the
+# shell that reads it, in any subshell, so it is wrong everywhere: all four red,
+# each on "the deadline did not fire" (the run comes back 0 after the `sleep 30`
+# finished on its own; the session is never KILLed; the server is not stopped, no
+# 143; the line is not refused).
+mutation "125 the gate hands its deadline somebody else's name" "$GATE" \
+  's/      proc_self\n      owner="\$PROC_SELF"\n      # shellcheck disable=SC2086\n/      proc_self\n      owner="\$PPID"\n      # shellcheck disable=SC2086\n/' \
+  test/failures.bats "hangs is red"
+
+mutation "125 the session's grace is handed somebody else's name" "$MONITOR" \
+  's/  proc_self\n  owner="\$PROC_SELF"\n  monitor__reaper/  proc_self\n  owner="\$PPID"\n  monitor__reaper/' \
+  test/smart-zone.bats "killed after the grace"
+
+mutation "125 the playthrough hands its deadline somebody else's name" "$PLAYTHROUGH" \
+  's/      proc_self\n      owner="\$PROC_SELF"\n      \(\n/      proc_self\n      owner="\$PPID"\n      (\n/' \
+  test/playthrough.bats "deadline stopped is not accused"
+
+mutation "125 a bounded evaluation hands its deadline somebody else's name" "$PROC" \
+  's/    proc_self\n    owner="\$PROC_SELF"\n    \(\n/    proc_self\n    owner="\$PPID"\n    (\n/' \
+  test/proc.bats "taken down at its bound, said, and refused"
 
 # What the pack leaves outside the repository. The age condition is the entry that
 # would have been vacuous without a fresh directory in the fixture: the run reports
@@ -2532,14 +2587,18 @@ mutation "44 the fold refuses whatever the run is doing" "$CONCURRENCY" \
   test/concurrency.bats "fast-forward onto the very commit"
 
 # The primitive under all of it. The first is the fail-closed half, and its test
-# is a *deadline* rather than an iteration — an iteration hands `$$` in, so an
-# unreadable link is caught one line lower by the link check itself, and this entry
-# reported VACUOUS against the iteration test that looked like the obvious one. The
-# second is the half that makes an owner handed in worth handing in: without it, a
-# pilot that died between the fork and the child's first line is accepted as owner.
+# is a deadline handed nobody. Twice re-aimed, for the same reason each time: an
+# owner handed in skips the check. An iteration hands `$$` in, so an unreadable link
+# is caught one line lower by the link check itself — this entry reported VACUOUS
+# against the iteration test that looked like the obvious one; and since [125] a
+# deadline is handed its armer too, so the muted `ps` of "cannot read a parent link"
+# no longer empties the owner either, and that test is refused by the link. What
+# still reaches the check is an empty name, and nothing else does. The second is
+# the half that makes an owner handed in worth handing in: without it, a pilot
+# that died between the fork and the child's first line is accepted as owner.
 mutation "44 an owner nobody can read is taken all the same" "$PROC" \
   's/  \[ -n "\$PROC_OWNER" \] && \[ "\$PROC_OWNER" != 0 \] \|\| return 1\n//' \
-  test/proc.bats "cannot read a parent link"
+  test/proc.bats "handed no owner refuses"
 
 mutation "44 no shell can ever take an owner" "$PROC" \
   's/^proc_owner_take\(\) \{/proc_owner_take() { return 1;/m' \
@@ -7852,15 +7911,15 @@ mutation "100 a refused pin is refused without its name" "$GATE" \
 # the refusal of a bound it cannot read, the line's stderr — plus the trap that
 # keeps the deadline's answer and the refusal that answer turns into.
 mutation "107 a line the pack evaluates is never taken down at its bound" "$PROC" \
-  's/      proc_countdown "\$limit" "\$pid" \|\| exit 0\n/      exit 0\n/' \
+  's/      proc_countdown "\$owner" "\$limit" "\$pid" \|\| exit 0\n/      exit 0\n/' \
   test/proc.bats "taken down at its bound, said, and refused"
 
 mutation "107 a remote night waits out a token command that sleeps" "$PROC" \
-  's/      proc_countdown "\$limit" "\$pid" \|\| exit 0\n/      exit 0\n/' \
+  's/      proc_countdown "\$owner" "\$limit" "\$pid" \|\| exit 0\n/      exit 0\n/' \
   test/tracker-remote.bats "a token command that sleeps holds a remote night"
 
 mutation "107 the pilot waits out a usage token command that sleeps" "$PROC" \
-  's/      proc_countdown "\$limit" "\$pid" \|\| exit 0\n/      exit 0\n/' \
+  's/      proc_countdown "\$owner" "\$limit" "\$pid" \|\| exit 0\n/      exit 0\n/' \
   test/budget.bats "holds the pilot for the endpoint's seconds"
 
 mutation "107 the forge evaluates its token command with no deadline" "$FORGE" \

@@ -77,7 +77,7 @@ teardown() {
 }
 
 @test "a deadline gives up the moment the shell that armed it is gone" {
-  # The primitive under both deadlines of the pack ([36]). `wait` takes no timeout
+  # The primitive under every deadline of the pack ([36]). `wait` takes no timeout
   # on bash 3.2, so a deadline is a process — and a process outlives whoever wanted
   # it. The gate's watchdog was found writing its marker and walking a process tree
   # after a `kill -9` on the run, on numbers the system reissues.
@@ -87,18 +87,27 @@ teardown() {
   # run killed by a parent that never reaps it stays a zombie that answers `kill -0`
   # exactly like a live process (probed 04/08/2026). Only the link tells the truth,
   # because nothing can become our parent except init.
+  #
+  # Killed *after* the deadline has taken its owner, and that is decided here rather
+  # than hoped for ([125]): the kill waits for `taken`, which the deadline writes
+  # once its owner is recorded. Until [125] it waited for an `armed` the stand-in
+  # run wrote as it forked, which raced the take — red 3/3 on one day, green on
+  # another, with no line of the pack changed. The other side of the take is the
+  # test below.
+  write_deadline_marker
   pack_run_bg '
+    . "$RALPH_SHIM_STATE/deadline-marker.sh"
+    proc_self
+    owner="$PROC_SELF"
     ( rc=0
-      proc_countdown 60 || rc=$?
+      proc_countdown "$owner" 60 || rc=$?
       printf "%s\n" "$rc" >"$RALPH_SHIM_STATE/countdown.rc" ) &
-    : >"$RALPH_SHIM_STATE/armed"
     wait
   '
 
-  wait_for_file "$SHIM_STATE/armed" 200 || fail "the stand-in run never armed a deadline"
-  kill -9 "$PACK_BG_PID"
-  wait "$PACK_BG_PID" 2>/dev/null || true
-  PACK_BG_PID=""
+  wait_for_either "$SHIM_STATE/taken" "$SHIM_STATE/countdown.rc" 200 ||
+    fail "the deadline never took its owner"
+  kill_deadline_armer
 
   # Sixty seconds of deadline against a run that has just been killed: a countdown
   # that comes back at all comes back because it noticed, not because it finished.
@@ -110,29 +119,92 @@ teardown() {
   assert_equal "$(cat "$SHIM_STATE/countdown.rc")" "1"
 }
 
+@test "a deadline whose armer is killed before it takes its owner gives up all the same" {
+  # [125]'s fault, staged in the order that exposes it. A deadline used to
+  # *discover* its owner — its parent, read through `ps` after the fork —, and an
+  # armer killed in the ~16 ms between the fork and that reading had already handed
+  # the deadline to init: the owner recorded was 1, still the parent at every step,
+  # and the deadline served all its time for a run that was dead before it began.
+  # Measured on 16/12/2026: five seconds served in full, rc 0 — the caller fires.
+  #
+  # The armer now names itself with `proc_self` before the fork and hands that in,
+  # so a take that comes after its death answers "gone" at once. The marker holds
+  # the deadline at the door of its take until the armer is dead and reaped:
+  # nothing here depends on the machine's speed.
+  write_deadline_marker
+  export DEADLINE_HOLD=take
+  pack_run_bg '
+    . "$RALPH_SHIM_STATE/deadline-marker.sh"
+    proc_self
+    owner="$PROC_SELF"
+    ( rc=0
+      proc_countdown "$owner" 60 || rc=$?
+      printf "%s\n" "$rc" >"$RALPH_SHIM_STATE/countdown.rc" ) &
+    wait
+  '
+
+  wait_for_either "$SHIM_STATE/in-take" "$SHIM_STATE/countdown.rc" 200 ||
+    fail "the deadline never came to its take"
+  kill_deadline_armer
+
+  # Sixty seconds against ten of patience, as above.
+  wait_for_file "$SHIM_STATE/countdown.rc" 200 ||
+    fail "the deadline served its time for an armer that died before it took its owner"
+  assert_equal "$(cat "$SHIM_STATE/countdown.rc")" "1"
+}
+
 @test "a deadline that cannot read a parent link refuses to serve its time" {
-  # The fail-closed half of the pair, and a deadline is the only caller that can
-  # reach it. A deadline *discovers* its owner — there is no other name for the
-  # shell that armed it — so a `ps` that answers nothing leaves it with no owner to
-  # watch, and a countdown that served its time on that would arm the very kill the
-  # link exists to withhold. An iteration cannot get here: it hands `$$` in, so a
-  # `ps` that says nothing is caught one line lower, by the link check itself.
+  # The fail-closed half of the pair. A deadline is handed its armer's name since
+  # [125], so a `ps` that answers nothing no longer leaves it without an owner; it
+  # leaves it unable to see that owner as its parent, and that has to read as
+  # "gone" — a countdown that served its time on a link it cannot read would arm
+  # the very kill the link exists to withhold. Held twice, at the take and at every
+  # step, so no single-line mutation names it; what does is the pair's own entries.
+  #
+  # Forked, as every deadline is. A shell that handed its own pid to a countdown it
+  # ran without a fork would be refused anyway — its parent is not itself —, so an
+  # unforked version of this test would be green by construction.
   mkdir -p "$SHIM_STATE/nops"
   printf '#!/usr/bin/env bash\nexit 1\n' >"$SHIM_STATE/nops/ps"
   chmod +x "$SHIM_STATE/nops/ps"
 
   pack_run_bg '
-    PATH="$RALPH_SHIM_STATE/nops:$PATH"
-    rc=0
-    proc_countdown 60 || rc=$?
-    printf "%s\n" "$rc" >"$RALPH_SHIM_STATE/nops.rc"
+    proc_self
+    owner="$PROC_SELF"
+    ( PATH="$RALPH_SHIM_STATE/nops:$PATH"
+      rc=0
+      proc_countdown "$owner" 60 || rc=$?
+      printf "%s\n" "$rc" >"$RALPH_SHIM_STATE/nops.rc" ) &
+    wait
   '
 
   # Sixty seconds of deadline against ten of patience: an answer at all is an
   # answer that refused rather than one that finished.
   wait_for_file "$SHIM_STATE/nops.rc" 200 ||
-    fail "the deadline served its time with no owner to serve it for"
+    fail "the deadline served its time on a parent link it could not read"
   assert_equal "$(cat "$SHIM_STATE/nops.rc")" "1"
+}
+
+@test "a deadline handed no owner refuses to serve its time" {
+  # The refusal of an empty owner, and the one test that reaches it since [125]. A
+  # deadline handed nobody has nobody to give up for: the link question would
+  # answer "not gone" forever (an owner nobody recorded is nobody to lose, see
+  # `proc_owner_gone`), and the countdown would serve its whole time and fire. So
+  # `proc_owner_take` refuses it before the first step. Until [125] the `ps` above
+  # reached this check, the owner being discovered through it; handed in, the owner
+  # comes from `sh` and that test is refused one line lower.
+  #
+  # Forked, for the reason given above.
+  pack_run_bg '
+    ( rc=0
+      proc_countdown "" 60 || rc=$?
+      printf "%s\n" "$rc" >"$RALPH_SHIM_STATE/empty.rc" ) &
+    wait
+  '
+
+  wait_for_file "$SHIM_STATE/empty.rc" 200 ||
+    fail "the deadline served its time with no owner to serve it for"
+  assert_equal "$(cat "$SHIM_STATE/empty.rc")" "1"
 }
 
 @test "an owner handed in is refused the moment the link no longer leads to it" {
@@ -140,13 +212,13 @@ teardown() {
   # iteration is a subshell of its pilot, and it has to keep asking "is the run
   # that forked me still there" for as long as it holds anything durable.
   #
-  # What is checked here is the half a deadline never needs: the owner is **handed
-  # in** rather than discovered. A deadline can only discover — there is no other
-  # name for the shell that armed it — but an iteration knows one, `$$` being the
-  # pilot in every subshell of a run. Discovery there would put init in the
-  # pilot's place for a pilot that died between the fork and the child's first
-  # line, and every refusal built on the link would then be armed against a shell
-  # that never dies.
+  # What is checked here is an owner **handed in** to a shell that is not a
+  # deadline: an iteration knows its owner, `$$` being the pilot in every subshell
+  # of a run. Discovery there would put init in the pilot's place for a pilot that
+  # died between the fork and the child's first line, and every refusal built on
+  # the link would then be armed against a shell that never dies. [125] found the
+  # same fault in the deadlines, which discovered theirs, and gave them the same
+  # answer: the armer names itself with `proc_self` before the fork.
   #
   # Both directions in one test on purpose: a refusal that also refused a live
   # owner would pass a one-sided assertion and stop every iteration of every run.

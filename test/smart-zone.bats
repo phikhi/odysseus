@@ -673,7 +673,9 @@ FAKE
     mid=$!
     while [ ! -f "$RALPH_SHIM_STATE/victim.pid" ]; do sleep 0.05; done
     victim="$(cat "$RALPH_SHIM_STATE/victim.pid")"
-    ( monitor__reaper "$victim" 3
+    proc_self
+    owner="$PROC_SELF"
+    ( monitor__reaper "$owner" "$victim" 3
       : >"$RALPH_SHIM_STATE/reaper-returned" ) &
     sleep 1
     kill -9 "$mid" || true

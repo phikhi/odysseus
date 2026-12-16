@@ -331,7 +331,7 @@ playthrough_witness() {
 # the ppid tree but stayed in the group is one the walk cannot reach and this can.
 playthrough__bounded() {
   local place="$1" limit="$2" cmd="$3" subject="$4"
-  local pid parent watch='' rc=0 file=''
+  local pid parent owner watch='' rc=0 file=''
   local PROC_GROUP_PID=''
   PLAYTHROUGH_TRANSCRIPT=''
   PLAYTHROUGH_TRANSCRIPT_REFUSAL=''
@@ -350,8 +350,11 @@ playthrough__bounded() {
   case "$limit" in
     '' | 0 | *[!0-9]*) ;;
     *)
+      # This shell wants the kill, so it names itself before the fork ([125]).
+      proc_self
+      owner="$PROC_SELF"
       (
-        proc_countdown "$limit" "$pid" || exit 0
+        proc_countdown "$owner" "$limit" "$pid" || exit 0
         [ "$(proc_parent_of "$pid")" = "$parent" ] || exit 0
         proc_kill_tree "$pid"
       ) &

@@ -1156,6 +1156,100 @@ wait
 MIDDLE
 }
 
+# A deadline that says where it is, so that a test kills the shell that armed it on
+# the side of the take *it* chose, whatever the machine's speed ([125]). Written to
+# the shim state and sourced by a stand-in run's body, after the libs:
+#
+#   . "$RALPH_SHIM_STATE/deadline-marker.sh"
+#
+# It wraps `proc_owner_take` and `proc_parent_of` in copies of themselves taken by
+# `declare -f`, and what the wrappers do depends on DEADLINE_HOLD, exported by the
+# test before `pack_run_bg` (the environment reaches the stand-in run):
+#
+#   (empty)  the take runs freely, and `taken` is written AFTER it. That is the
+#            marker a test kills on to mean "after the take": it is written by the
+#            deadline, once its owner is recorded, and by nothing else;
+#   take     the deadline writes `in-take` as it enters its take, then waits for
+#            `killed`, which the test writes once the armer is dead and reaped:
+#            "killed before the take", forced rather than hoped for;
+#   aim      the same on the first `proc_parent_of` after `hold-aim` was planted —
+#            the gate watchdog reading its targets' parents, which comes before
+#            its take: `in-aim`, then the wait for `killed`.
+#
+# The wait for `killed` is bounded at ten seconds, so a test whose kill never comes
+# fails on its own assertion instead of hanging.
+#
+# Why a marker written by the deadline and never one written by the armer: an
+# `armed` the armer writes as it forks says nothing about where the deadline is.
+# Both deadline tests killed on one, so they raced the ~16 ms of the take —
+# `test/proc.bats` red 3/3 on [123]'s day and green on [126]'s, with not a line of
+# the pack changed, and one `mutate.sh` entry reading `ok` for free in between.
+#
+# Here rather than in one of the two files that use it, for `write_middle_shell`'s
+# reason: both ask the same thing of it.
+write_deadline_marker() {
+  cat >"$SHIM_STATE/deadline-marker.sh" <<'MARKER'
+harness__marker_hold() {
+  : >"$RALPH_SHIM_STATE/in-$1"
+  local tries=200
+  while [ ! -e "$RALPH_SHIM_STATE/killed" ] && [ "$tries" -gt 0 ]; do
+    tries=$((tries - 1))
+    sleep 0.05
+  done
+  return 0
+}
+eval "harness__marker_$(declare -f proc_owner_take)"
+proc_owner_take() {
+  local harness__rc=0
+  [ "${DEADLINE_HOLD:-}" != take ] || harness__marker_hold take
+  harness__marker_proc_owner_take "$@" || harness__rc=$?
+  : >"$RALPH_SHIM_STATE/taken"
+  return "$harness__rc"
+}
+eval "harness__marker_$(declare -f proc_parent_of)"
+proc_parent_of() {
+  if [ "${DEADLINE_HOLD:-}" = aim ] && [ -e "$RALPH_SHIM_STATE/hold-aim" ]; then
+    rm -f "$RALPH_SHIM_STATE/hold-aim"
+    harness__marker_hold aim
+  fi
+  harness__marker_proc_parent_of "$@"
+}
+MARKER
+}
+
+# Kill the stand-in run that armed a deadline, reap it, and tell the deadline so:
+# `killed` is what a deadline held by `write_deadline_marker` waits for, and it is
+# written only once the armer is gone and collected, so "before the take" means
+# before ([125]). Clears PACK_BG_PID so the teardown does not aim at a number the
+# system may have reissued.
+#
+# An armer that has already left is not a failure here, and that is measured: with
+# the countdown taken out of the gate's watchdog, the watchdog fires at once, the
+# stand-in run has nothing left to wait for and returns by itself, and a strict
+# `kill` turned the test red on this line — on a precondition, with the target
+# already down and the assertion that says so never reached.
+kill_deadline_armer() {
+  kill -9 "$PACK_BG_PID" 2>/dev/null || true
+  wait "$PACK_BG_PID" 2>/dev/null || true
+  PACK_BG_PID=""
+  : >"$SHIM_STATE/killed"
+}
+
+# Wait for either of two files, so a test waiting on a deadline's marker also comes
+# back when the deadline has already finished without writing it — a mutation that
+# takes the take away must turn the test red on its assertion, not on a missing
+# precondition ([125]).
+wait_for_either() {
+  local first="$1" second="$2" tries="${3:-100}"
+  while [ "$tries" -gt 0 ]; do
+    [ -e "$first" ] && return 0
+    [ -e "$second" ] && return 0
+    tries=$((tries - 1))
+    sleep 0.05
+  done
+  return 1
+}
+
 # Two recorders in front of everything, passing through to the real thing: what
 # they record is every program the pack resolved through the PATH being judged.
 # The marker lands in `$SHIM_STATE/ran`, and its *absence* is the assertion — a

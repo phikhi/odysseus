@@ -740,7 +740,7 @@ proc_eval_bounded() {
       ;;
   esac
   (
-    local reader pid watch rc=0 fired=0 waited=0
+    local reader pid watch owner rc=0 fired=0 waited=0
 
     exec 9> >(
       eval "exec $PROC__ABOVE_STDERR"
@@ -756,9 +756,13 @@ proc_eval_bounded() {
     set +m
     exec 9>&-
 
+    # This subshell is the one that wants the kill, so it names itself before
+    # the fork and hands the deadline that name ([125]): see proc_countdown.
+    proc_self
+    owner="$PROC_SELF"
     (
       eval "exec $PROC__ABOVE_STDERR"
-      proc_countdown "$limit" "$pid" || exit 0
+      proc_countdown "$owner" "$limit" "$pid" || exit 0
       trap "exit $PROC__EVAL_FIRED" TERM
       proc_self
       [ "$(proc_parent_of "$pid")" != "$(proc_parent_of "$PROC_SELF")" ] || proc_kill_tree "$pid"
@@ -1160,23 +1164,38 @@ proc_parent_of() {
 }
 
 # Remember which shell this one answers to, so that a piece of work long enough to
-# outlive it can ask later whether it is still there. Sets PROC_OWNER, the pid, and
-# PROC_OWNED, this shell's own — non-zero when neither can be read, which is a
-# caller that has to refuse rather than assume.
+# outlive it can ask later whether it is still there. Sets PROC_OWNER, the pid it
+# is handed, and PROC_OWNED, this shell's own — non-zero when the owner is empty or
+# 0, or when this shell cannot read its own pid, which is a caller that has to
+# refuse rather than assume.
 #
-# The owner may be **handed in**, and the difference between the two forms is the
-# difference between the two callers. A deadline is forked by whoever wants the
-# kill and can only *discover* it, there being no other name for that shell. An
-# iteration knows one: `$$` is the pilot in every subshell of a run — bash 3.2 has
-# no BASHPID — so it can say which shell it expects to answer to, and a pilot that
-# died between the fork and this line is then refused instead of being replaced,
-# silently, by init. Discovery there would record the wrong owner and believe in it
-# for the rest of the night.
+# The owner is always **handed in**, by a shell that knows it, and never
+# discovered here ([125]). An iteration knows it from [44] on: `$$` is the pilot in
+# every subshell of a run — bash 3.2 has no BASHPID — so it says which shell it
+# expects to answer to. A deadline knows it from [125] on: the shell that arms it
+# reads its own pid with `proc_self` before the fork, which is a name for that shell
+# after all, at the price of a fork. Until then a deadline *discovered* its owner —
+# "my parent", read through `ps` after the fork —, on the argument that the armer
+# had no other name, and discovery is wrong in exactly the window it cannot see: a
+# shell killed between the fork and this line has already handed its child to
+# init, so the parent read is 1, recorded, and believed in for the rest of the
+# deadline. Measured on 16/12/2026 (`.scratch/ralph-pack/sondes/triage-125/`): a
+# countdown of five seconds served in full for a shell that died before it began,
+# and the gate's watchdog took down a target orphaned by the same kill — [36]'s
+# fault, reopened in a window of ~16 ms. [44] had written the argument for the
+# iteration already: discovery would put init in the pilot's place.
+#
+# What the handed name buys is the refusal. A shell that is gone before this runs
+# no longer answers as the parent, so `proc_owner_gone` says so at the first
+# question. Nothing here refuses 1 as such, and that is a choice: 1 is not what an
+# orphan answers to everywhere — on Linux the nearest subreaper adopts it, and
+# `systemd --user` is not pid 1 —, and a pilot that *is* pid 1, a container's entry
+# point, has to be able to arm a deadline that serves its time.
 proc_owner_take() {
   proc_self
   PROC_OWNED="$PROC_SELF"
   [ -n "$PROC_OWNED" ] || return 1
-  PROC_OWNER="${1:-$(proc_parent_of "$PROC_OWNED")}"
+  PROC_OWNER="${1:-}"
   [ -n "$PROC_OWNER" ] && [ "$PROC_OWNER" != 0 ] || return 1
   if proc_owner_gone; then
     return 1
@@ -1211,34 +1230,55 @@ proc_owner_gone() {
 # Serve a deadline: sleep up to <seconds>, and give up the moment there is nobody
 # left to serve it for. Returns 0 only if the whole time was served.
 #
+#   proc_countdown OWNER SECONDS [PID…]
+#
 # In one-second steps, which the two deadlines had already settled on for their own
 # reason — killing a deadline that slept the whole span in one call would leave the
 # `sleep` behind as an orphan for the rest of it. What is new is what happens
 # between two steps.
 #
-# *Who* it serves is discovered rather than passed, and that is the point. The
-# shell that forks a deadline is the shell that wants the kill, so the deadline
-# watches its own parent link: unchanged means that shell is still there, and
-# changed can only mean it is gone, since nothing else can become our parent. The
-# alternative — being handed the run's pid and checking `kill -0` on it — fails in
-# both directions here: it lies on a zombie run (above), and it names the wrong
-# shell for a deadline armed from a gate branch, where `$$` is the run and the
-# process that spawned the session is the branch.
+# *Who* it serves is OWNER, the pid of the shell that armed it, read by `proc_self`
+# in that shell **before** the fork and handed in ([125]). The shell that forks a
+# deadline is the shell that wants the kill, so the deadline watches its own parent
+# link against that name: unchanged means the armer is still there, and changed can
+# only mean it is gone, since nothing else can become our parent. What [36] turned
+# down was never a name handed in by the armer: it was the run's pid checked with
+# `kill -0`, which fails in both directions here — it lies on a zombie run (above),
+# and it names the wrong shell for a deadline armed from a gate branch, where `$$`
+# is the run and the process that spawned the session is the branch. What it chose
+# instead, discovering the parent after the fork, left ~16 ms in which a killed
+# armer handed the deadline to init before it had looked: see `proc_owner_take`
+# for what that cost, measured. A name read before the fork is one init cannot
+# inherit.
 #
-# The pair above is where that lives since [44] gave it a second caller, and the
-# two variables are declared `local` here rather than left global on purpose: this
-# is always forked, so nothing would notice today, and a future caller that forgot
-# to fork would otherwise overwrite the owner its own iteration recorded.
+# **What every deadline owes from [125] on, and what its test owes:**
+#   - its armer reads its own pid with `proc_self` **before** the fork, keeps it in
+#     a local at once — PROC_SELF is a global every `proc_self` overwrites —, and
+#     passes it here. Never `$$`, which is the run and not the armer in any
+#     subshell; never a pid the deadline finds for itself;
+#   - it is forked, directly. A shell that hands its own pid to a countdown it runs
+#     without a fork is refused at once — its parent is not itself —, which is the
+#     fail-closed side of a forgotten fork; the pair is declared `local` below so
+#     that such a caller does not overwrite, on its way to the refusal, the owner
+#     its own iteration recorded ([44]);
+#   - its test kills the armer on a marker written **by the deadline**
+#     (`write_deadline_marker`, test/helpers/harness.bash), never on one the armer
+#     writes. Which side of the take the kill lands on is then decided by the test
+#     and not by the machine's speed — how `test/proc.bats` went red on [123] and
+#     green again on [126] without a line of this function changing.
+#
+# An OWNER that is empty or 0 is refused by `proc_owner_take`, without serving: a
+# deadline with nobody to serve is one that must never fire.
 #
 # The extra pids are the caller's own targets, checked with `kill -0` because
 # giving up early on them is an optimisation and not a guarantee — the guarantee is
 # the parent link above, and what the caller does before firing is its business.
 proc_countdown() {
-  local limit="$1" waited=0 pid
+  local owner="$1" limit="$2" waited=0 pid
   local PROC_OWNER='' PROC_OWNED=''
-  shift
+  shift 2
 
-  proc_owner_take || return 1
+  proc_owner_take "$owner" || return 1
 
   while [ "$waited" -lt "$limit" ]; do
     sleep 1

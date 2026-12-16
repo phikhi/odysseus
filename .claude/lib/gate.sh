@@ -4298,12 +4298,20 @@ gate__command_branch() {
 #
 #   - the countdown gives up the moment the shell that armed it is gone, which is
 #     the whole of "a dead run has no deadline firing in its name" — see
-#     proc_countdown for why that is a parent link and not a pid;
+#     proc_countdown for why that is a parent link and not a pid, and why the
+#     armer is named by `gate__await` before the fork rather than found here
+#     after it ([125]). OWNER is that name, the first argument;
 #   - and each target is fired at only if it still answers to the parent it
 #     answered to when this was armed. A branch that finished is reaped by bash,
 #     and a reaped pid is one the system may reissue while the run is still very
 #     much alive — so "is it alive" is not the question, "is it still the one I was
 #     aimed at" is.
+#
+# The second check does not stand in for the first, and that is measured rather
+# than read ([125], 16/12/2026). A run killed before this has looked at its
+# targets leaves them answering to init already, so the parent recorded here is
+# 1 and is still 1 at the deadline: a countdown that served its time for nobody
+# would take the orphaned target down. Only the owner's link tells.
 #
 # What is *not* conditional is the answer. The tempting shape is to give up as soon
 # as there is nothing left to kill, and it would lose the cause: `gate__aggregate`
@@ -4326,8 +4334,8 @@ gate__command_branch() {
 # `gate__await` sends a deadline that is still sleeping.
 GATE_WATCHDOG_FIRED=7
 gate__watchdog() {
-  local limit="$1"
-  shift
+  local owner="$1" limit="$2"
+  shift 2
   local pid parent aimed=''
 
   for pid in "$@"; do
@@ -4336,7 +4344,7 @@ gate__watchdog() {
     aimed="$aimed $pid:$parent"
   done
 
-  proc_countdown "$limit" || return 0
+  proc_countdown "$owner" "$limit" || return 0
 
   # Armed before the first signal goes out, and it is the whole of what makes
   # this answer reliable rather than usually right. `gate__await` collects the
@@ -4485,7 +4493,7 @@ gate__report_lang() {
 # follows reads it whatever happened — a stale 1 from the fan before would
 # relabel a branch that died on its own as one this gate killed.
 gate__await() {
-  local pids="$1" names="$2" watchdog='' brc name rest rc
+  local pids="$1" names="$2" watchdog='' brc name rest rc owner
 
   # The fan is whole once it is awaited, so every write end of its channels goes
   # from this shell first, before the deadline is forked ([116]).
@@ -4497,8 +4505,11 @@ gate__await() {
   case "${GATE_TIMEOUT:-0}" in
     '' | 0 | *[!0-9]*) ;;
     *)
+      # This shell wants the kill, so it names itself before the fork ([125]).
+      proc_self
+      owner="$PROC_SELF"
       # shellcheck disable=SC2086
-      gate__watchdog "$GATE_TIMEOUT" $pids &
+      gate__watchdog "$owner" "$GATE_TIMEOUT" $pids &
       watchdog=$!
       ;;
   esac
