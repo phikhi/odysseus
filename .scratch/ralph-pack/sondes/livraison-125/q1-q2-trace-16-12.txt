@@ -1,0 +1,79 @@
+16:47  up 75 days, 23:08, 4 users, load averages: 23,44 25,07 15,02
+=== branche q1-livre
+  ✗ q1-livre-a : kill AVANT la prise
+      kill    1797436068.766 armant=42913
+      take    1797436068.792 rc=1 owned=42919 owner=42913
+      fini    1797436068.800 rc=1 (armé à 1797436068.719)
+  ✗ q1-livre-c : kill APRÈS la prise
+      take    1797436069.136 rc=0 owned=43060 owner=43055
+      kill    1797436069.177 armant=43055
+      fini    1797436070.161 rc=1 (armé à 1797436069.120)
+=== branche q2-livre
+  ✗ q2-livre-a : kill AVANT le relevé
+      kill    1797436070.579 armant=43246
+      take    1797436070.657 rc=1 owned=43252 owner=43246
+      fini    1797436070.666 rc=0 (armé à 1797436070.521)
+      cible   VIVANTE
+  ✗ q2-livre-c : kill ENTRE relevé et prise
+      kill    1797436072.066 armant=43394
+      take    1797436072.085 rc=1 owned=43400 owner=43394
+      fini    1797436072.093 rc=0 (armé à 1797436072.008)
+      cible   VIVANTE
+  ✗ q2-livre-e : kill APRÈS la prise
+      take    1797436073.456 rc=0 owned=43546 owner=43540
+      kill    1797436073.495 armant=43540
+      fini    1797436074.477 rc=0 (armé à 1797436073.437)
+      cible   VIVANTE
+=== main q1-compte-a-rebours
+  ✗ q1a actuel : kill AVANT la prise
+      kill    1797436076.740 armant=44160
+      take    1797436076.763 rc=0 owned=44165 owner=1
+      fini    1797436081.847 rc=0 (armé à 1797436076.685)
+  ✗ q1b prototype B : kill AVANT la prise
+      kill    1797436082.237 armant=44409
+      take    1797436082.260 rc=1 owned=44415 owner=44409
+      fini    1797436082.268 rc=1 (armé à 1797436082.187)
+  ✗ q1c actuel : kill APRÈS la prise
+      take    1797436082.609 rc=0 owned=44553 owner=44548
+      kill    1797436082.646 armant=44548
+      fini    1797436083.633 rc=1 (armé à 1797436082.589)
+  ✗ q1d prototype B : kill APRÈS la prise
+      take    1797436084.007 rc=0 owned=44715 owner=44709
+      kill    1797436084.045 armant=44709
+      fini    1797436085.030 rc=1 (armé à 1797436083.991)
+  ✗ q1e coût : proc_self, proc_parent_of, une prise (x50 chacun)
+      proc_self      4.5 ms/appel
+      proc_parent_of 3.5 ms/appel
+      prise complète 11.7 ms/appel (fork du sous-shell compris)
+=== main q2-chien-de-garde
+  ✗ q2a actuel : kill AVANT le relevé
+      kill    1797436086.742 armant=45654
+      take    1797436086.775 rc=0 owned=45660 owner=1
+      fini    1797436088.838 rc=7 (armé à 1797436086.691)
+      cible   ABATTUE
+  ✗ q2b prototype B : kill AVANT le relevé
+      kill    1797436089.259 armant=45852
+      take    1797436089.281 rc=1 owned=45858 owner=45852
+      fini    1797436089.289 rc=0 (armé à 1797436089.202)
+      cible   VIVANTE
+  ✗ q2c actuel : kill ENTRE relevé et prise
+      kill    1797436089.670 armant=45997
+      take    1797436089.692 rc=0 owned=46002 owner=1
+      fini    1797436091.734 rc=7 (armé à 1797436089.612)
+      cible   VIVANTE
+  ✗ q2d prototype B : kill ENTRE relevé et prise
+      kill    1797436092.154 armant=46189
+      take    1797436092.174 rc=1 owned=46196 owner=46189
+      fini    1797436092.183 rc=0 (armé à 1797436092.097)
+      cible   VIVANTE
+  ✗ q2e actuel : kill APRÈS la prise
+      take    1797436092.526 rc=0 owned=46338 owner=46333
+      kill    1797436092.561 armant=46333
+      fini    1797436093.546 rc=0 (armé à 1797436092.504)
+      cible   VIVANTE
+  ✗ q2f prototype B : kill APRÈS la prise
+      take    1797436093.932 rc=0 owned=46517 owner=46511
+      kill    1797436093.970 armant=46511
+      fini    1797436094.958 rc=0 (armé à 1797436093.913)
+      cible   VIVANTE
+16:48  up 75 days, 23:08, 4 users, load averages: 15,89 23,07 14,64

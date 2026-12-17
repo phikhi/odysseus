@@ -36,7 +36,7 @@
 
 **Write-surface:** `.claude/lib/proc.sh`, `.claude/lib/gate.sh`, `.claude/lib/monitor.sh`, `.claude/lib/playthrough.sh`, `test/helpers/harness.bash`, `test/proc.bats`, `test/gate.bats`, `test/mutate.sh`, `docs/frontiere-de-confiance.md`
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 Trié le 16/12/2026 (dernier commentaire). Décisions de Philippe (les trois recommandées) :
 - **le propriétaire d'un délai est passé par le shell qui arme**, lu par `proc_self` avant le fork. La forme qui découvre disparaît. **Refuser `owner=1` est écarté** : la défense ne tient que sur darwin. Sur Linux, un orphelin est adopté par un *subreaper* (`systemd --user`) dont le pid n'est pas 1. Et un pilote en pid 1 (conteneur) aurait des délais qui ne servent jamais ;
@@ -45,32 +45,32 @@ Trié le 16/12/2026 (dernier commentaire). Décisions de Philippe (les trois rec
 
 Les mesures et les numéros de ligne viennent de `../sondes/triage-125/README.md` (`main` à `28b59e9`).
 
-- [ ] **Le propriétaire d'un délai est passé, jamais découvert.**
+- [x] **Le propriétaire d'un délai est passé, jamais découvert.**
   - `proc_countdown OWNER LIMIT [PID…]`. `OWNER` est le pid du shell qui arme, lu par `proc_self` **dans ce shell, avant le fork**, et gardé aussitôt dans une locale. `PROC_SELF` est une globale que d'autres lisent (`gate.sh:4186`).
   - Un `OWNER` vide ou `0` est refusé : rc 1, sans servir.
   - `proc_owner_take` exige son argument. La forme `${1:-$(proc_parent_of "$PROC_OWNED")}` (`proc.sh:1179`) disparaît : elle n'a plus d'appelant. `loop.sh:1049` ne change pas.
   - Ne **pas** ajouter de refus de `1` (décision ci-dessus).
-- [ ] **Les quatre appelants passent le pid de leur armant** (coût mesuré : 6 ms par armement) :
+- [x] **Les quatre appelants passent le pid de leur armant** (coût mesuré : 6 ms par armement) :
   - le gate : `proc_self` avant `gate__watchdog … &` (`gate.sh:4501`). `gate__watchdog` prend le propriétaire en premier argument et le passe à `proc_countdown` (l. 4339). Les **cinq** appels directs de `test/gate.bats` (3937, 3978, 4028, 4075, 5051) suivent ;
   - le moniteur : avant `monitor__reaper … &` (`monitor.sh:160`), puis la l. 195 ;
   - le playthrough : avant le `( … ) &` de `playthrough__bounded` (`playthrough.sh:353`), puis la l. 354 ;
   - `proc_eval_bounded` : dans son sous-shell externe, avant le fork du délai (`proc.sh:761`).
   
   La signature de `playthrough__bounded`, de `proc_eval_bounded` et de `monitor__terminate` ne change pas.
-- [ ] **Les commentaires qui disent « discover » sont réécrits** : `proc.sh` 1167–1174 (`proc_owner_take` : « *A deadline … can only discover it* ») ; `proc.sh` 1219–1231 (`proc_countdown` : « *Who it serves is discovered rather than passed, and that is the point* », puis « *a future caller that forgot to fork would otherwise overwrite the owner* », qui devient faux : un appelant qui oublie de forker se refuse désormais lui-même) ; `test/proc.bats` 115 et 144. Ce qu'ils doivent dire :
+- [x] **Les commentaires qui disent « discover » sont réécrits** : `proc.sh` 1167–1174 (`proc_owner_take` : « *A deadline … can only discover it* ») ; `proc.sh` 1219–1231 (`proc_countdown` : « *Who it serves is discovered rather than passed, and that is the point* », puis « *a future caller that forgot to fork would otherwise overwrite the owner* », qui devient faux : un appelant qui oublie de forker se refuse désormais lui-même) ; `test/proc.bats` 115 et 144. Ce qu'ils doivent dire :
   - le shell armant **a** un nom pour lui-même : `proc_self`, au prix d'un fork ;
   - ce que [36] avait rejeté, c'est `$$` (le run, pas l'armant) et `kill -0` (un numéro). Pas un lien vers l'armant nommé avant le fork ;
   - c'est l'argument que [44] a écrit pour l'itération (« *discovery … would put init in the pilot's place* »), appliqué aux délais.
-- [ ] **Les tests sont ordonnés par un marqueur, jamais par le minutage.**
+- [x] **Les tests sont ordonnés par un marqueur, jamais par le minutage.**
   - **Le marqueur.** Un helper de `test/helpers/harness.bash` (gabarit : `../sondes/triage-125/proto.sh`) recopie `proc_owner_take` par `eval "orig_$(declare -f proc_owner_take)"`. Il écrit `taken` **après** la prise, ou il attend `killed` **avant** elle. Un seul helper sert aux deux fichiers.
   - **`test/proc.bats:79` réécrit.** Le test tue sur `taken`. Attendu : rc 1, revenu bien avant la limite (60 s de délai contre 10 s de patience, comme aujourd'hui).
   - **Un test neuf, kill AVANT la prise** (la prise attend `killed`). Attendu : rc 1, revenu bien avant la limite. Il est rouge sur `main` (mesuré, q1a : rc 0 après tout le délai).
   - **`test/gate.bats:3920` réécrit en trois instants** : avant le relevé, entre le relevé et la prise, après la prise. Le test lit le **statut** du chien de garde, en l'enveloppant dans `( rc=0; gate__watchdog … || rc=$?; … ) &` : une seule couche de fork, comme le vrai `&`. Il exige **0** (a abandonné) et pas 7 (a servi), **et** la cible vivante. Il attend « `taken` **ou** fin du chien de garde », jamais un marqueur écrit par le shell armant. Ainsi la mutation qui retire le compte à rebours rougit sur la cible abattue (l'assertion de la garantie), pas sur une précondition, et sans course.
   - **Tout test d'un délai forke le compte à rebours.** Un shell qui passe son propre pid à un délai qu'il exécute **sans** fork se refuse toujours : son parent n'est pas lui. Le test serait vert par construction. « *a deadline that cannot read a parent link refuses to serve its time* » (`test/proc.bats` 113–136) appelle aujourd'hui `proc_countdown 60` sans fork : il faut le forker.
-- [ ] **Le refus d'un propriétaire vide a son propre test.**
+- [x] **Le refus d'un propriétaire vide a son propre test.**
   - Pourquoi : une fois le propriétaire passé, le `ps` muet de « *cannot read a parent link* » n'atteint plus le contrôle « vide ou 0 » (`proc.sh:1180`). Le propriétaire vient de `sh` et non de `ps`, et c'est `proc_owner_gone` qui refuse. Ce test resterait vert sous la mutation `44 an owner nobody can read is taken all the same` (`mutate.sh:2540`) : elle deviendrait VACUOUS.
   - À faire : la recibler sur un test neuf, « un propriétaire vide est refusé » (`proc_countdown '' 60`, forké : rc 1 sans servir).
-- [ ] **Les mutations** (`test/mutate.sh`), chacune rouge sur un test vert sans mutation :
+- [x] **Les mutations** (`test/mutate.sh`), chacune rouge sur un test vert sans mutation :
   - `36 a countdown serves out a run that is gone` vise le test « kill après la prise ». **À rejouer** : aujourd'hui elle rend `ok` gratuitement, puisque le test est rouge sans mutation ;
   - `36 a deadline fires for a run that is gone` vise le `gate.bats` réécrit, et doit rougir sur la cible abattue ;
   - **neuve** : retour à la découverte (`proc_countdown` appelle `proc_owner_take` sans argument, avec la forme `${1:-…}` remise). Doivent rougir : les tests « kill avant la prise », l'unitaire **et** celui du gate ;
@@ -80,17 +80,17 @@ Les mesures et les numéros de ligne viennent de `../sondes/triage-125/README.md
     - playthrough : `test/playthrough.bats` « *a command the deadline stopped is not accused…* » (121 s : sans délai, il attend la fin du `sleep 120` du serveur) ;
     - `proc_eval_bounded` : `test/proc.bats` « *taken down at its bound, said, and refused* » (31 s) ;
   - **re-ancrer** les entrées dont la ligne change : `mutate.sh` 679, 683 et 1029 (`gate__watchdog "$GATE_TIMEOUT" $pids &`), 1117 (`monitor__reaper "$pid" "$grace" &`), 1873 (`proc_countdown "$limit" || return 0`), 7855, 7859 et 7863 (`proc_countdown "$limit" "$pid" || exit 0`). Lancer `mutate.sh -n` d'abord (jamais pendant une suite) ; un `DRIFTED` veut dire : revérifier que la garantie est encore portée.
-- [ ] **Sous charge.** Les tests réécrits et leurs mutations rendent le même verdict **5 fois sur 5** sous une charge de fond (par exemple 12 `yes >/dev/null`, tués ensuite), chaque test lancé seul. La course de la `36` sous charge (VACUOUS en livrant [127] puis [126]) doit avoir disparu par construction : c'est ce point qui le mesure.
-- [ ] **La frontière** (`docs/frontiere-de-confiance.md`, ligne « *Le pack n'agit plus quand le run est mort* », l. 29) :
+- [x] **Sous charge.** Les tests réécrits et leurs mutations rendent le même verdict **5 fois sur 5** sous une charge de fond (par exemple 12 `yes >/dev/null`, tués ensuite), chaque test lancé seul. La course de la `36` sous charge (VACUOUS en livrant [127] puis [126]) doit avoir disparu par construction : c'est ce point qui le mesure.
+- [x] **La frontière** (`docs/frontiere-de-confiance.md`, ligne « *Le pack n'agit plus quand le run est mort* », l. 29) :
   - « `proc_countdown`, qui **découvre** qui il sert » devient « reçoit » ;
   - écrire la fenêtre (≈ 16 ms entre le fork et la prise, q1e) et ce qu'elle permettait (q2a : une cible abattue au nom d'un run mort) ;
   - écrire que refuser 1 est écarté, et pourquoi ;
   - **aucune surface neuve pour une session** : le pid vient de `sh -c 'echo $PPID'`, dans le shell qui arme. Aucun fichier, aucune variable exportée. `sh` et `ps` sont résolus comme avant.
-- [ ] `bash test/run.sh` et `bash test/mutate.sh` verts, canari compris. La baseline perd son rouge (`proc.bats:79`) : **N/0/6**. Les deux courses restantes (`gate.bats:4352`, `VACUOUS 06`) sont hors de [125] : si elles sortent, les rejouer seules.
-- [ ] **Sonder le run réel.**
+- [x] `bash test/run.sh` et `bash test/mutate.sh` verts, canari compris. La baseline perd son rouge (`proc.bats:79`) : **N/0/6**. Les deux courses restantes (`gate.bats:4352`, `VACUOUS 06`) sont hors de [125] : si elles sortent, les rejouer seules.
+- [x] **Sonder le run réel.**
   - Rejouer `../sondes/triage-125/q1` et `q2` **en copie**, avec le vrai code livré à la place du prototype. Attendu : rc 1 (q1) ou statut 0 (q2), en ~40 ms quand le kill tombe avant la prise et en ~1 s quand il tombe après, cible vivante partout.
   - Sur `main` dans un worktree : retrouver les rouges de q1a, q2a et q2c.
-- [ ] **Ce que le ticket suivant hérite**, à écrire dans le commentaire de `proc_countdown` : **tout délai neuf passe le pid de son armant, lu avant le fork**. Tout test d'un délai tue sur un marqueur écrit par le délai (le helper), jamais sur un marqueur du shell armant. Aucun ticket ouvert n'arme de délai au 16/12/2026 (vérifié : [118] [121] [122] [124] [128] [129]).
+- [x] **Ce que le ticket suivant hérite**, à écrire dans le commentaire de `proc_countdown` : **tout délai neuf passe le pid de son armant, lu avant le fork**. Tout test d'un délai tue sur un marqueur écrit par le délai (le helper), jamais sur un marqueur du shell armant. Aucun ticket ouvert n'arme de délai au 16/12/2026 (vérifié : [118] [121] [122] [124] [128] [129]).
 
 ## Comments
 
@@ -129,3 +129,28 @@ Les mesures et les numéros de ligne viennent de `../sondes/triage-125/README.md
     - **Chaque appelant a donc un témoin.** Une mutation « mauvais propriétaire » sur un seul appelant doit rougir le sien : c'est l'AC « mutations ».
 
   - **Pour la session qui livre.** Lire ce ticket en entier et le README des sondes. Re-dériver les appelants. Mesurer chaque rouge sur `main` d'abord, dans un worktree. Rejouer q1 et q2 **en copie** sur le code livré. Sondes et tests « sous charge » toujours seuls, jamais à côté d'un gate. C'est une livraison : les passes passent à **3/5**.
+- **Livré le 16/12/2026** (branche `125-un-delai-recoit-son-armant`, code du commit `41fb66e`). Mesures : `../sondes/livraison-125/README.md`.
+  - **Le code** (`proc.sh`, `gate.sh`, `monitor.sh`, `playthrough.sh`).
+    - `proc_countdown OWNER LIMIT [PID…]` ; `proc_owner_take "$owner"`. `proc_owner_take` : `PROC_OWNER="${1:-}"`, la forme `${1:-$(proc_parent_of …)}` est retirée ; le refus « vide ou 0 » reste **là seulement** (le doubler dans `proc_countdown`, comme le prototype du tri, aurait rendu la `44` VACUOUS). `loop.sh` inchangé.
+    - **Les quatre appelants** lisent leur nom dans le shell qui arme, avant le fork, dans une locale `owner` : `gate__await` (puis `gate__watchdog OWNER LIMIT PID…`), `monitor__terminate` (puis `monitor__reaper OWNER PID GRACE` — signature changée, le ticket ne le disait pas), `playthrough__bounded`, `proc_eval_bounded` (dans son sous-shell externe). Le `proc_self` n'est payé que quand un délai est armé.
+    - **Commentaires réécrits** : `proc_owner_take` (le propriétaire est toujours passé ; la fenêtre et ce qu'elle a coûté, mesurés ; pourquoi 1 n'est pas refusé), `proc_countdown` (signature ; ce que [36] avait refusé était `$$` et `kill -0`, pas un nom passé par l'armant ; **ce que doit tout délai neuf et son test**, question 4), `gate__watchdog` (OWNER ; la vérification de la cible ne remplace pas celle du propriétaire, q2a), `test/proc.bats` (« *owner handed in* »).
+  - **Le harnais** (`test/helpers/harness.bash`) : `write_deadline_marker` (gabarit `proto.sh` : enrobe `proc_owner_take` et `proc_parent_of` par `declare -f`, `DEADLINE_HOLD` vide / `take` / `aim`, marqueurs `taken`, `in-take`, `in-aim`), `kill_deadline_armer` (kill -9, `wait`, puis `killed`) et `wait_for_either` (le marqueur **ou** la fin du délai : une mutation qui retire la prise rougit sur l'assertion, pas sur un marqueur jamais venu).
+  - **Les tests.** `test/proc.bats` : « *gives up the moment the shell that armed it is gone* » tue sur `taken` ; **neuf** « *killed before it takes its owner* » (la prise attend `killed`) ; « *cannot read a parent link* » forké (refusé par le lien désormais, tenu deux fois — à la prise et à chaque pas — donc sans mutation à une ligne, écrit dans le test) ; **neuf** « *handed no owner* » (`proc_countdown '' 60`, forké). `test/gate.bats` : le test de [36] devient **trois tests** (avant le relevé / entre relevé et prise / après la prise), sur un corps commun `gate_watchdog_orphaned` qui arme comme `gate__await`, lit le statut par une seule couche de fork, asserte **la cible d'abord, puis le statut 0** ; les quatre autres appels directs suivent la signature. `test/smart-zone.bats` : l'appel direct de `monitor__reaper` suit (**écart de write-surface**, voir plus bas).
+  - **Rouge sur `main`**, mesuré par les sondes du tri rejouées sur un worktree détaché à `e359a31` : q1a `owner=1`, 5,1 s servies, rc 0 ; q2a statut 7, **cible abattue** ; q2c statut 7. Les tests neufs ne tournent pas tels quels sur `main` (signature) : c'est la mutation « découverte remise » qui tient lieu de `main`, et elle les rougit.
+  - **Mutations** (`test/mutate.sh`, 1403 → **1409**) :
+    - **neuves** : `125 a deadline discovers its owner again` (deux éditions : `proc_owner_take` sans argument + `${1:-$(proc_parent_of …)}` remis ; vérifié que les deux s'appliquent) → `proc.bats` « *killed before it takes its owner* », et sa jumelle `125 the gate's deadline discovers…` → les deux instants d'avant la prise du gate ; **quatre « mauvais propriétaire »**, `owner="$PPID"` : gate → `failures.bats` « *hangs is red* », moniteur → `smart-zone.bats` « *killed after the grace* », playthrough → `playthrough.bats` « *deadline stopped is not accused* », `proc_eval_bounded` → `proc.bats` « *taken down at its bound* ». Chacune rouge **pour sa raison** (« le délai n'a pas tiré » : run rc 0 après le `sleep 30`, session jamais KILLée, pas de 143, pas de refus).
+    - **`$$` n'est pas un mauvais pid partout, mesuré** : gate, moniteur et `proc_eval_bounded` rouges, **playthrough vert en 3 s** (son témoin arme depuis le shell du faux run, `pack_run` : `$$` y est l'armant). D'où `$PPID`, jamais l'armant ; écrit en tête des entrées.
+    - **`44 an owner nobody can read is taken all the same`** reciblée sur « *handed no owner* » (elle serait devenue VACUOUS sur « *cannot read a parent link* », comme le tri l'avait lu).
+    - **`36 a countdown serves out a run that is gone`** rejouée : `ok` (elle ne l'est plus gratuitement, le test est vert sans mutation). **`36 a deadline fires for a run that is gone`** rougit sur la cible abattue aux trois instants — après deux corrections mesurées : le premier passage rougissait sur `kill_deadline_armer` (le chien de garde muté tire aussitôt, le faux run sort seul, le `kill -9` échouait : précondition) → kill tolérant ; et le statut était asserté avant la cible → ordre inversé.
+    - **Ré-ancrées** : les neuf du ticket (679, 683, 1029, 1117, 1873, 7855/7859/7863) plus **une dixième**, `06 a lens that never returns is left to hang` (`mutate.sh -n` : DRIFTED, son ancre contient la ligne `local` de `gate__await`, qui gagne `owner` ; la garantie est toujours portée : `GATE_TIMEOUT=0` désarme toujours le chien de garde).
+    - Les 32 entrées touchées, dans une copie `rsync` : **32 `ok`**.
+  - **Sous charge** (12 `yes`, 5 tours, chaque commande seule) : tests réécrits verts 5/5, cinq mutations (découverte ×2, `36` ×2, `44`) `ok` 5/5 ; charge 4 → 56. La course de la `36` n'est pas sortie : fermée par construction.
+  - **Sonder le run réel** : q1 et q2 rejouées en copie sur le code livré (`../sondes/livraison-125/q1-livre.bats`, `q2-livre.bats`) — kill avant la prise : rc 1 / statut 0 en **27 à 87 ms** ; après : **0,98 s** ; cible vivante partout. Sur `main` : les rouges de q1a, q2a, q2c retrouvés (ci-dessus).
+  - **Gates** : code du commit `41fb66e`, worktree figé, rien d'autre du pack ne tournant.
+    - `bash test/run.sh` : **1281 tests, 1 failure, 6 skipped** (16/12 16:48 → 17/12 11:15, **18,5 h**). 1277 + 4 (`proc.bats` +2, `gate.bats` +2 : un test devenu trois). **`proc.bats:79` est vert** : le rouge de la baseline est levé. Le 1 : `smart-zone.bats` « *a stream arriving in slow halves is not silence* » (« *hung, terminated* »). **La machine a dormi 64 fois pendant ce gate** (`pmset -g log`, dès 19:07 le 16/12, toute la nuit) : un `sleep 3` du faux `claude` qui enjambe une veille dépasse le délai de silence de 8 s. [125] ne touche du moniteur que l'armement du reaper, après la décision de tuer. Rejoué **seul en alternant branche et `main`** (worktrees `41fb66e` / `e359a31`), machine éveillée : **3/3 vert de chaque côté**, 32–33 s partout. Pas une régression.
+    - `bash test/mutate.sh` : **1409 mutations, 0 not ok** (17/12 11:15 → 16:53, 5,6 h). Deux veilles pendant ce gate aussi (13:32 → 14:17) : une entrée dont le test rougit à cause d'une veille lirait `ok` à tort. Les 32 entrées que [125] touche ont été vérifiées à part (raisons des rouges relevées, 5/5 sous charge pour cinq d'entre elles) ; les autres visent du code inchangé et étaient `ok` à la baseline. Les courses connues (`36`, `06`, `gate.bats:4352`) ne sont pas sorties.
+    - **Baseline après [125]** : run.sh **1281/0/6** (le rouge de la veille rejoué vert 3+3) · mutate.sh **1409/0**.
+  - **Écarts de write-surface** : `test/smart-zone.bats` (appel direct de `monitor__reaper` à la l. 676, que le tri n'avait pas recensé — la signature change). Ajouté : `../sondes/livraison-125/`.
+  - **Question 4** (ce qu'hérite la suite), écrite dans le commentaire de `proc_countdown` : tout délai neuf passe le pid de son armant, lu par `proc_self` avant le fork et gardé dans une locale, jamais `$$` ; il est forké directement ; son test tue l'armant sur un marqueur écrit par le délai (`write_deadline_marker`), jamais sur un `armed` de l'armant ; une mutation « mauvais propriétaire » prend `$PPID`. Aucun ticket ouvert n'arme de délai (revérifié le 16/12 : [118] [121] [122] [124] [128] [129], aucune mention).
+  - **Question 5** (frontière). Aucune surface neuve pour une session : le nom vient de `sh -c 'echo $PPID'` dans le shell qui arme, gardé dans une locale, ni fichier ni variable exportée. Ligne « *Le pack n'agit plus quand le run est mort* » réécrite : « reçoit », la fenêtre (≈ 16 ms, q1e), ce qu'elle permettait (q2a), refuser 1 écarté et pourquoi, ce qui tient la garantie.
+  - **Coût** : `proc_self` 4,5 à 6,1 ms par armement (q1e du tri et de la livraison), dans le shell qui arme.

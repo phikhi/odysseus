@@ -1,0 +1,42 @@
+16:39  up 75 days, 22:59, 4 users, load averages: 4,18 3,35 3,43
+--- tour 1
+proc  : 5 tests, 0 failures
+gate  : 3 tests, 0 failures
+ok       125 a deadline discovers its owner again
+ok       125 the gate's deadline discovers its owner again
+ok       36 a deadline fires for a run that is gone
+ok       36 a countdown serves out a run that is gone
+ok       44 an owner nobody can read is taken all the same
+--- tour 2
+proc  : 5 tests, 0 failures
+gate  : 3 tests, 0 failures
+ok       125 a deadline discovers its owner again
+ok       125 the gate's deadline discovers its owner again
+ok       36 a deadline fires for a run that is gone
+ok       36 a countdown serves out a run that is gone
+ok       44 an owner nobody can read is taken all the same
+--- tour 3
+proc  : 5 tests, 0 failures
+gate  : 3 tests, 0 failures
+ok       125 a deadline discovers its owner again
+ok       125 the gate's deadline discovers its owner again
+ok       36 a deadline fires for a run that is gone
+ok       36 a countdown serves out a run that is gone
+ok       44 an owner nobody can read is taken all the same
+--- tour 4
+proc  : 5 tests, 0 failures
+gate  : 3 tests, 0 failures
+ok       125 a deadline discovers its owner again
+ok       125 the gate's deadline discovers its owner again
+ok       36 a deadline fires for a run that is gone
+ok       36 a countdown serves out a run that is gone
+ok       44 an owner nobody can read is taken all the same
+--- tour 5
+proc  : 5 tests, 0 failures
+gate  : 3 tests, 0 failures
+ok       125 a deadline discovers its owner again
+ok       125 the gate's deadline discovers its owner again
+ok       36 a deadline fires for a run that is gone
+ok       36 a countdown serves out a run that is gone
+ok       44 an owner nobody can read is taken all the same
+16:46  up 75 days, 23:07, 4 users, load averages: 56,84 28,92 15,31
