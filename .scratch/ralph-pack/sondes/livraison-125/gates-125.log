@@ -1,0 +1,11 @@
+16:48  up 75 days, 23:09, 4 users, load averages: 13,03 22,09 14,44
+run.sh rc=1 66426s
+  ✓ the paired witness: the same two issues, nobody planted, put nothing back
+
+1281 tests, 1 failures, 6 skipped
+11:15  up 76 days, 17:36, 4 users, load averages: 2,05 3,58 4,41
+mutate.sh rc=0 20254s
+ok       canary a hostile world still has to come out green
+
+1409 mutations, 0 not ok
+16:53  up 76 days, 23:13, 4 users, load averages: 2,45 3,03 3,92

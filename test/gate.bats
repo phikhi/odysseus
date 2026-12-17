@@ -3917,7 +3917,66 @@ FAKE
 # fire once its run is gone, it does not fire at a pid that changed hands, and it
 # still fires when the run is there and a branch overruns.
 
-@test "the gate's deadline does not fire once the run that armed it is gone" {
+# The run killed at each of the three instants a deadline has before it can know,
+# and the instant is chosen by the test, never by the machine's speed ([125]). The
+# stand-in run arms the watchdog the way `gate__await` does — its own name read by
+# `proc_self` before the fork — at a `sleep 30` of its own, and collects the
+# watchdog's status through one layer of fork, as the real `&` does. The test
+# waits for the deadline's own marker (`write_deadline_marker`) **or** for the
+# deadline's end, never for a marker the armer writes: a mutation that takes the
+# countdown away must turn these red on the target it took down, not on a marker
+# that never came.
+#
+# What each test asks is the answer **and** the target. 0 is "gave up, the run is
+# gone"; GATE_WATCHDOG_FIRED is "served my time" — and a deadline that served its
+# time for a dead run is wrong even when it found nobody to shoot, which is the
+# case the target alone would have let through.
+gate_watchdog_orphaned() {
+  local hold="$1" marker="$2" victim waited=0
+
+  write_deadline_marker
+  export DEADLINE_HOLD="$hold"
+  pack_run_bg '
+    . "$RALPH_SHIM_STATE/deadline-marker.sh"
+    sleep 30 &
+    victim=$!
+    printf "%s\n" "$victim" >"$RALPH_SHIM_STATE/victim.pid"
+    printf "%s\n" "$GATE_WATCHDOG_FIRED" >"$RALPH_SHIM_STATE/fired.code"
+    [ "${DEADLINE_HOLD:-}" != aim ] || : >"$RALPH_SHIM_STATE/hold-aim"
+    proc_self
+    owner="$PROC_SELF"
+    ( rc=0
+      gate__watchdog "$owner" 2 "$victim" || rc=$?
+      printf "%s\n" "$rc" >"$RALPH_SHIM_STATE/watchdog.rc" ) &
+    wait
+  '
+
+  wait_for_either "$SHIM_STATE/$marker" "$SHIM_STATE/watchdog.rc" 200 ||
+    fail "the deadline never reached the instant this test kills at"
+  kill_deadline_armer
+
+  # Two seconds of deadline against ten of patience.
+  wait_for_file "$SHIM_STATE/watchdog.rc" 200 ||
+    fail "the deadline was still standing ten seconds after the run that armed it was killed"
+
+  # The target first, being the harm: over three seconds and not at one instant,
+  # since an ordered signal takes a moment to land.
+  victim="$(cat "$SHIM_STATE/victim.pid")"
+  while [ "$waited" -lt 30 ]; do
+    kill -0 "$victim" 2>/dev/null ||
+      fail "an orphaned deadline took down a process tree on behalf of a run that no longer exists"
+    sleep 0.1
+    waited=$((waited + 1))
+  done
+  kill -9 "$victim" 2>/dev/null || true
+
+  # Then the answer, which is what tells a deadline that gave up from one that
+  # served its time for nobody and happened to find its target changed.
+  [ "$(cat "$SHIM_STATE/watchdog.rc")" = 0 ] ||
+    fail "the deadline answered $(cat "$SHIM_STATE/watchdog.rc") (fired: $(cat "$SHIM_STATE/fired.code")) for a run that was gone, instead of giving up"
+}
+
+@test "the gate's deadline does not fire once the run that armed it is gone, killed before it aimed" {
   # Probe A of [36], staged. `GATE_TIMEOUT=8`, `TEST_CMD='sleep 45'`, `kill -9` on
   # the run as soon as the suite was in flight: nine seconds later a process nobody
   # owned wrote its marker into a directory nobody would ever clean and took down a
@@ -3925,41 +3984,25 @@ FAKE
   # reissues pids at 99999 — `proc_kill_tree` descends, so it is a signal to a
   # descendance and not to a process.
   #
-  # What the marker was is [92]'s doing: the deadline answered through a file in
-  # the gate's directory until then, and now it answers through its own exit
-  # status, which an orphaned run is in no position to collect. So the observable
-  # here is the deadline process itself — it has to be gone, and gone because it
-  # gave up rather than because it fired.
-  pack_run_bg '
-    sleep 30 &
-    victim=$!
-    printf "%s\n" "$victim" >"$RALPH_SHIM_STATE/victim.pid"
-    gate__watchdog 2 "$victim" &
-    printf "%s\n" "$!" >"$RALPH_SHIM_STATE/watchdog.pid"
-    : >"$RALPH_SHIM_STATE/armed"
-    wait
-  '
+  # Killed before the watchdog read its target's parent, which is the instant the
+  # target check cannot save: the target answers to init already, so the parent
+  # recorded is 1 and is still 1 at the deadline. Measured on 16/12/2026 with the
+  # owner discovered after the fork: status 7, the orphaned `sleep` taken down.
+  gate_watchdog_orphaned aim in-aim
+}
 
-  wait_for_file "$SHIM_STATE/armed" 200 || fail "the stand-in run never armed a deadline"
-  local victim watchdog
-  victim="$(cat "$SHIM_STATE/victim.pid")"
-  watchdog="$(cat "$SHIM_STATE/watchdog.pid")"
+@test "the gate's deadline does not fire once the run that armed it is gone, killed before it took its owner" {
+  # Between the reading of the targets and the take. Measured on 16/12/2026 with the
+  # owner discovered: the deadline served its two seconds for init, and spared the
+  # target only because the target's parent had changed in the meantime — green on
+  # the target, for a reason that was not its own. The answer is what tells.
+  gate_watchdog_orphaned take in-take
+}
 
-  kill -9 "$PACK_BG_PID"
-  wait "$PACK_BG_PID" 2>/dev/null || true
-  PACK_BG_PID=""
-
-  # Two and a half times the deadline, so a watchdog that was merely slow is caught
-  # here rather than passing for one that gave up.
-  sleep 5
-
-  if kill -0 "$watchdog" 2>/dev/null; then
-    fail "the deadline was still standing five seconds after the run that armed it was killed"
-  fi
-  if ! kill -0 "$victim" 2>/dev/null; then
-    fail "an orphaned deadline took down a process tree on behalf of a run that no longer exists"
-  fi
-  kill -9 "$victim" 2>/dev/null || true
+@test "the gate's deadline does not fire once the run that armed it is gone, killed after it took its owner" {
+  # And after the take: the countdown's next step sees the link changed and gives
+  # up, within a second.
+  gate_watchdog_orphaned "" taken
 }
 
 @test "the gate's deadline does not fire at a pid that changed hands" {
@@ -3975,7 +4018,9 @@ FAKE
     mid=$!
     while [ ! -f "$RALPH_SHIM_STATE/victim.pid" ]; do sleep 0.05; done
     victim="$(cat "$RALPH_SHIM_STATE/victim.pid")"
-    gate__watchdog 3 "$victim" &
+    proc_self
+    owner="$PROC_SELF"
+    gate__watchdog "$owner" 3 "$victim" &
     watchdog=$!
     printf "%s\n" "$GATE_WATCHDOG_FIRED" >"$RALPH_SHIM_STATE/fired.code"
     sleep 1
@@ -4025,7 +4070,9 @@ FAKE
   pack_run_bg '
     sleep 30 &
     victim=$!
-    gate__watchdog 1 "$victim" &
+    proc_self
+    owner="$PROC_SELF"
+    gate__watchdog "$owner" 1 "$victim" &
     watchdog=$!
     printf "%s\n" "$GATE_WATCHDOG_FIRED" >"$RALPH_SHIM_STATE/fired.code"
     rc=0
@@ -4071,8 +4118,10 @@ FAKE
     sleep 30 &
     victim=$!
     printf "%s\n" "$GATE_WATCHDOG_FIRED" >"$RALPH_SHIM_STATE/fired.code"
+    proc_self
+    owner="$PROC_SELF"
     PATH="$RALPH_SHIM_STATE/slowps:$PATH"
-    gate__watchdog 1 "$victim" "$victim" "$victim" "$victim" &
+    gate__watchdog "$owner" 1 "$victim" "$victim" "$victim" "$victim" &
     watchdog=$!
     rc=0
     wait "$victim" || rc=$?
@@ -5047,8 +5096,10 @@ CENSUS
       "the project of this test" "bash $RALPH_SHIM_STATE/deep.sh"
     branch=$!
     gate__fan_forked
+    proc_self
+    owner="$PROC_SELF"
     PATH="$RALPH_SHIM_STATE/slowps:$PATH"
-    gate__watchdog 1 "$branch" "$branch" "$branch" "$branch" &
+    gate__watchdog "$owner" 1 "$branch" "$branch" "$branch" "$branch" &
     watchdog=$!
     rc=0
     wait "$branch" || rc=$?

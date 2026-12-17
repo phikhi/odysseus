@@ -1,0 +1,81 @@
+=== discovery / proc  (35s)
+  ✓ a deadline gives up the moment the shell that armed it is gone
+  ✗ a deadline whose armer is killed before it takes its owner gives up all the same
+      the deadline served its time for an armer that died before it took its owner
+      test/proc.bats:122: failed (exit 1)
+  ✓ a deadline that cannot read a parent link refuses to serve its time
+  ✗ a deadline handed no owner refuses to serve its time
+      the deadline served its time with no owner to serve it for
+      test/proc.bats:188: failed (exit 1)
+          set -euo pipefail
+  ✓ a deadline told to stop in the middle of its walk still says that it fired
+5 tests, 2 failures
+=== discovery / gate  (11s)
+  ✗ the gate's deadline does not fire once the run that armed it is gone, killed before it aimed
+      the deadline answered 7 (fired: 7) for a run that was gone, instead of giving up
+      test/gate.bats:3934: failed (exit 1)
+  ✗ the gate's deadline does not fire once the run that armed it is gone, killed before it took its owner
+      the deadline answered 7 (fired: 7) for a run that was gone, instead of giving up
+      test/gate.bats:3934: failed (exit 1)
+  ✓ the gate's deadline does not fire once the run that armed it is gone, killed after it took its owner
+3 tests, 2 failures
+=== 36 no countdown in the watchdog / gate  (3s)
+  ✗ the gate's deadline does not fire once the run that armed it is gone, killed before it aimed
+      the deadline answered 7 (fired: 7) for a run that was gone, instead of giving up
+      test/gate.bats:3934: failed (exit 1)
+  ✗ the gate's deadline does not fire once the run that armed it is gone, killed before it took its owner
+      test/gate.bats:3956: failed (exit 1)
+  ✗ the gate's deadline does not fire once the run that armed it is gone, killed after it took its owner
+      test/gate.bats:3956: failed (exit 1)
+3 tests, 3 failures
+=== 44 empty owner taken / proc  (23s)
+  ✓ a deadline gives up the moment the shell that armed it is gone
+  ✓ a deadline whose armer is killed before it takes its owner gives up all the same
+  ✓ a deadline that cannot read a parent link refuses to serve its time
+  ✗ a deadline handed no owner refuses to serve its time
+      the deadline served its time with no owner to serve it for
+      test/proc.bats:188: failed (exit 1)
+          set -euo pipefail
+  ✓ an owner handed in is refused the moment the link no longer leads to it
+  ✓ a deadline told to stop in the middle of its walk still says that it fired
+6 tests, 1 failures
+=== gate \$PPID  (44s)
+test/failures.bats
+  ✗ a gate branch that hangs is red, and does not hang the run
+      expected exit 4, got 0
+      test/failures.bats:3335: failed (exit 1)
+1 tests, 1 failures
+=== monitor \$PPID  (25s)
+  ✗ a session that ignores the deadline's TERM is killed after the grace
+      the TERM went unanswered for fifteen seconds and nothing killed the session
+      test/smart-zone.bats:570: failed (exit 1)
+1 tests, 1 failures
+=== playthrough \$PPID  (121s)
+  ✗ a command the deadline stopped is not accused of leaving what the deadline killed
+      expected output to contain: rc=143
+      test/playthrough.bats:1010: failed (exit 1)
+1 tests, 1 failures
+=== eval_bounded \$PPID  (31s)
+  ✗ a line the pack evaluates is taken down at its bound, said, and refused
+      expected output to contain: status=1 
+      test/proc.bats:926: failed (exit 1)
+1 tests, 1 failures
+=== gate \$\$  (43s)
+test/failures.bats
+  ✗ a gate branch that hangs is red, and does not hang the run
+      expected exit 4, got 0
+      test/failures.bats:3335: failed (exit 1)
+1 tests, 1 failures
+=== monitor \$\$  (27s)
+  ✗ a session that ignores the deadline's TERM is killed after the grace
+      the TERM went unanswered for fifteen seconds and nothing killed the session
+      test/smart-zone.bats:570: failed (exit 1)
+1 tests, 1 failures
+=== playthrough \$\$  (3s)
+  ✓ a command the deadline stopped is not accused of leaving what the deadline killed
+1 tests, 0 failures
+=== eval_bounded \$\$  (31s)
+  ✗ a line the pack evaluates is taken down at its bound, said, and refused
+      expected output to contain: status=1 
+      test/proc.bats:926: failed (exit 1)
+1 tests, 1 failures

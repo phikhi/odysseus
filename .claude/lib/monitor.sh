@@ -153,11 +153,14 @@ monitor__deadline() {
 # somewhere no test of [28] is looking. Its pid is left in MONITOR_REAPER, and
 # whoever spawned the session collects it.
 monitor__terminate() {
-  local pid="$1" grace
+  local pid="$1" grace owner
   grace="$(monitor__deadline "${SESSION_KILL_GRACE:-30}")"
   proc_kill_tree "$pid"
   [ "$grace" -gt 0 ] || return 0
-  monitor__reaper "$pid" "$grace" &
+  # This shell wants the KILL, so it names itself before the fork ([125]).
+  proc_self
+  owner="$PROC_SELF"
+  monitor__reaper "$owner" "$pid" "$grace" &
   MONITOR_REAPER=$!
   return 0
 }
@@ -189,10 +192,10 @@ monitor__terminate() {
 # keeping it would be a signal sent to a process tree on behalf of a run that no
 # longer exists.
 monitor__reaper() {
-  local pid="$1" grace="$2" parent
+  local owner="$1" pid="$2" grace="$3" parent
   parent="$(proc_parent_of "$pid")"
   [ -n "$parent" ] || return 0
-  proc_countdown "$grace" "$pid" || return 0
+  proc_countdown "$owner" "$grace" "$pid" || return 0
   [ "$(proc_parent_of "$pid")" = "$parent" ] || return 0
   proc_kill_tree "$pid" KILL
   return 0
